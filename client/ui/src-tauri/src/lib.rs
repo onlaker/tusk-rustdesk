@@ -1,0 +1,231 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+#[derive(Debug, Deserialize)]
+struct ProgressFile {
+    index: u32,
+    total: u32,
+    id: String,
+    label: String,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ResultFile {
+    id: String,
+    password: String,
+}
+
+#[derive(Serialize)]
+struct ProgressSnap {
+    index: u32,
+    total: u32,
+    id: String,
+    label: String,
+    detail: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ResultSnap {
+    id: String,
+    password: String,
+    mtime_ms: u64,
+    len: u64,
+}
+
+#[derive(Serialize)]
+struct StatusSnap {
+    progress: Option<ProgressSnap>,
+    result: Option<ResultSnap>,
+}
+
+#[derive(Serialize)]
+struct BeginPayload {
+    result_mtime_ms: Option<u64>,
+    result_len: Option<u64>,
+}
+
+fn support_dir() -> PathBuf {
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(local).join("TuskSupport")
+}
+
+fn mtime_ms(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
+}
+
+fn decode_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(&bytes[3..]).into_owned();
+    }
+    if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    serde_json::from_str(&decode_text(&bytes)).ok()
+}
+
+fn blank_to_none(value: Option<String>) -> Option<String> {
+    value.and_then(|text| {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() { None } else { Some(trimmed) }
+    })
+}
+
+fn find_installer() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|_| "Не удалось определить путь к программе.".to_string())?;
+    let dir = exe
+        .parent()
+        .ok_or_else(|| "Не удалось определить папку программы.".to_string())?;
+    let sibling = dir.join("Tusk-Support.exe");
+    if sibling.is_file() {
+        return Ok(sibling);
+    }
+    let mut cursor = dir;
+    for _ in 0..10 {
+        let candidate = cursor.join("client").join("dist").join("Tusk-Support.exe");
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+        match cursor.parent() {
+            Some(parent) => cursor = parent,
+            None => break,
+        }
+    }
+    Err(
+        "Не найден установщик Tusk-Support.exe. Положите его рядом с этой программой или в папку client\\dist и повторите."
+            .to_string(),
+    )
+}
+
+fn map_launch_error(err: windows::core::Error) -> String {
+    let code = err.code().0;
+    // ERROR_CANCELLED is 1223. The HRESULT form is 0x800704C7.
+    if code == 1223 || code == 0x8007_04C7u32 as i32 {
+        return "Запрос администратора отменён. Установка не началась.".to_string();
+    }
+    "Не удалось запустить установщик. Повторите запуск.".to_string()
+}
+
+fn launch_elevated(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::UI::Shell::{
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+        ShellExecuteExW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let wide = |value: &std::ffi::OsStr| -> Vec<u16> {
+        value.encode_wide().chain(std::iter::once(0)).collect()
+    };
+    let file = wide(path.as_os_str());
+    let verb: Vec<u16> = std::ffi::OsStr::new("runas")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let directory = path
+        .parent()
+        .map(|parent| wide(parent.as_os_str()))
+        .unwrap_or_else(|| vec![0]);
+
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    info.lpVerb = PCWSTR(verb.as_ptr());
+    info.lpFile = PCWSTR(file.as_ptr());
+    info.lpDirectory = PCWSTR(directory.as_ptr());
+    info.nShow = SW_SHOWNORMAL.0 as i32;
+
+    unsafe {
+        ShellExecuteExW(&mut info).map_err(map_launch_error)?;
+        if !info.hProcess.is_invalid() {
+            let _ = CloseHandle(info.hProcess);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn begin_install() -> Result<BeginPayload, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let result_mtime_ms = mtime_ms(&support_dir().join("result.json"));
+        let progress = support_dir().join("progress.json");
+        if progress.exists() {
+            std::fs::remove_file(&progress).map_err(|_| {
+                "Не удалось очистить прошлый ход установки. Закройте файл progress.json и повторите.".to_string()
+            })?;
+        }
+        let result_len = std::fs::metadata(support_dir().join("result.json"))
+            .ok()
+            .map(|meta| meta.len());
+        let installer = find_installer()?;
+        launch_elevated(&installer)?;
+        Ok(BeginPayload {
+            result_mtime_ms,
+            result_len,
+        })
+    })
+    .await
+    .map_err(|_| "Запуск установки прервался. Повторите.".to_string())?
+}
+
+#[tauri::command]
+fn poll_status() -> StatusSnap {
+    let dir = support_dir();
+    let progress = read_json::<ProgressFile>(&dir.join("progress.json")).map(|file| ProgressSnap {
+        index: file.index,
+        total: file.total,
+        id: file.id.trim().to_string(),
+        label: file.label.trim().to_string(),
+        detail: blank_to_none(file.detail),
+    });
+    let result_path = dir.join("result.json");
+    let result = read_json::<ResultFile>(&result_path).and_then(|file| {
+        let id = file.id.trim().to_string();
+        let password = file.password.trim().to_string();
+        if id.is_empty() || password.is_empty() {
+            return None;
+        }
+        Some(ResultSnap {
+            id,
+            password,
+            mtime_ms: mtime_ms(&result_path).unwrap_or(0),
+            len: std::fs::metadata(&result_path).map(|meta| meta.len()).unwrap_or(0),
+        })
+    });
+    StatusSnap { progress, result }
+}
+
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|_| "Не удалось открыть буфер обмена. Выделите ID и пароль вручную.".to_string())?;
+    clipboard
+        .set_text(text)
+        .map_err(|_| "Не удалось скопировать текст. Выделите ID и пароль вручную.".to_string())?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![begin_install, poll_status, copy_text])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
