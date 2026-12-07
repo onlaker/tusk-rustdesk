@@ -127,6 +127,55 @@ function Show-Note([string]$Text, [int]$Seconds = 30) {
     }
 }
 
+$PasswordAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+
+function Write-ProgressFile([string]$Json) {
+    $path = Join-Path $LogDir 'progress.json'
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($path, $Json, $utf8)
+}
+
+function Write-Stage([int]$Index, [string]$Id, [string]$Label) {
+    $json = '{"index":' + $Index + ',"total":6,"id":"' + $Id + '","label":"' + $Label + '"}'
+    Write-ProgressFile $json
+    Write-Log ('progress ' + $Id)
+}
+
+function Write-StageError([int]$Index, [string]$Detail) {
+    $safe = ([string]$Detail).Replace('\', '\\').Replace('"', '').Replace("`r", ' ').Replace("`n", ' ')
+    $json = '{"index":' + $Index + ',"total":6,"id":"error","label":"Не вышло","detail":"' + $safe + '"}'
+    Write-ProgressFile $json
+    Write-Log ('progress error ' + $Detail)
+}
+
+function Write-ResultFile([string]$IdValue, [string]$PasswordValue) {
+    $safeId = ([string]$IdValue).Replace('\', '\\').Replace('"', '')
+    $safePw = ([string]$PasswordValue).Replace('\', '\\').Replace('"', '')
+    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '"}'
+    $path = Join-Path $LogDir 'result.json'
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($path, $json, $utf8)
+}
+
+function Get-SavedPassword {
+    $resultPath = Join-Path $LogDir 'result.json'
+    $desktopPath = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Доступ для ТАСК.txt'
+    foreach ($candidate in @($resultPath, $desktopPath)) {
+        if (-not (Test-Path -LiteralPath $candidate)) { continue }
+        try {
+            $raw = [System.IO.File]::ReadAllText($candidate)
+        } catch {
+            continue
+        }
+        $match = [regex]::Match($raw, '"password"\s*:\s*"([' + $PasswordAlphabet + ']{16})"')
+        if (-not $match.Success) {
+            $match = [regex]::Match($raw, 'Пароль:\s*([' + $PasswordAlphabet + ']{16})')
+        }
+        if ($match.Success) { return $match.Groups[1].Value }
+    }
+    return ''
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -134,11 +183,13 @@ $isAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administ
 Write-Debug 'E' 'install.ps1:admin' 'admin check' ('{"isAdmin":' + $(if ($isAdmin) { 'true' } else { 'false' }) + '}')
 # #endregion
 if (-not $isAdmin) {
+    Write-Stage 1 'rights' 'Права администратора'
     $runDir = 'C:\Users\Public\TuskSupport\run'
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $runDir 'install.ps1') -Force
     $setupSrc = Join-Path $PSScriptRoot 'rustdesk-setup.exe'
     if (-not (Test-Path -LiteralPath $setupSrc)) {
+        Write-StageError 1 'Не найден установщик рядом со скриптом.'
         Show-Note 'Не найден установщик рядом со скриптом.'
         exit 1
     }
@@ -158,6 +209,7 @@ if (-not $isAdmin) {
         $relaunchErr = ($_.Exception.Message -replace '"','')
         Write-Debug 'E' 'install.ps1:relaunch' 'relaunch failed' ('{"error":"' + $relaunchErr + '"}')
         # #endregion
+        Write-StageError 1 'Запрос администратора отменён. Установка не началась.'
         Show-Note 'Запрос администратора отменён. Установка не началась.'
         exit 1
     }
@@ -175,13 +227,16 @@ $svcAtStartText = if ($svcAtStart) { [string]$svcAtStart.Status } else { 'missin
 # #region agent log
 Write-Debug 'B' 'install.ps1:start' 'elevated start' ('{"target":' + $(if (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe')) { 'true' } else { 'false' }) + ',"service":"' + $svcAtStartText + '"}')
 # #endregion
-Show-Note 'Установка началась. Нажмите OK и дождитесь окна с ID и паролем. Это занимает около минуты.' 8
+Write-Stage 1 'rights' 'Права администратора'
+# Старое окно «Установка началась» блокировало скрипт до нажатия OK. Дальше идём сразу.
 # #region agent log
 Write-Debug 'B' 'install.ps1:note' 'start note returned' '{}'
 # #endregion
+Write-Stage 2 'install' 'Установка RustDesk'
 $setup = Join-Path $PSScriptRoot 'rustdesk-setup.exe'
 $target = Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe'
 if (-not (Test-Path -LiteralPath $setup)) {
+    Write-StageError 2 "Не найден установщик. Лог: $Log"
     Show-Note "Не найден установщик. Лог: $Log"
     exit 1
 }
@@ -195,10 +250,12 @@ if (-not (Test-Path -LiteralPath $target)) {
     }
 }
 if (-not (Test-Path -LiteralPath $target)) {
+    Write-StageError 2 "RustDesk не установился. Лог: $Log"
     Show-Note "RustDesk не установился. Лог: $Log"
     exit 1
 }
 
+Write-Stage 3 'service' 'Служба'
 Write-Log 'install-service'
 $svcBefore = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
 $svcBeforeText = if ($svcBefore) { [string]$svcBefore.Status } else { 'missing' }
@@ -206,20 +263,43 @@ $svcBeforeText = if ($svcBefore) { [string]$svcBefore.Status } else { 'missing' 
 Write-Debug 'A' 'install.ps1:svc-before' 'before install-service' ('{"service":"' + $svcBeforeText + '"}')
 # #endregion
 $installServiceWatch = [Diagnostics.Stopwatch]::StartNew()
-Start-Process -FilePath $target -ArgumentList '--install-service' -Wait | Out-Null
+if ($svcBefore -and $svcBefore.Status -eq 'Running') {
+    # Служба уже работает: --install-service на свежей установке может не вернуться никогда.
+    Write-Log 'service-already-running'
+} else {
+    $proc = Start-Process -FilePath $target -ArgumentList '--install-service' -PassThru
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline) {
+        try { $proc.Refresh() } catch {}
+        if ($proc.HasExited) { break }
+        Start-Sleep -Milliseconds 400
+    }
+    try { $proc.Refresh() } catch {}
+    if (-not $proc.HasExited) {
+        Write-Log 'install-service-timeout'
+        try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    } else {
+        Write-Log ("install-service exit " + $proc.ExitCode)
+    }
+}
 $installServiceWatch.Stop()
 # #region agent log
 Write-Debug 'A' 'install.ps1:svc-after' 'install-service returned' ('{"elapsedMs":' + [int]$installServiceWatch.ElapsedMilliseconds + '}')
 # #endregion
-$deadline = (Get-Date).AddSeconds(60)
-do {
-    $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
-    if ($svc -and $svc.Status -eq 'Running') { break }
-    if ($svc) { Start-Service -Name RustDesk -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 1
-} while ((Get-Date) -lt $deadline)
 $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
 if (-not $svc -or $svc.Status -ne 'Running') {
+    Write-Log 'start-service'
+    $deadline = (Get-Date).AddSeconds(40)
+    do {
+        $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Running') { break }
+        if ($svc) { Start-Service -Name RustDesk -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+}
+$svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+if (-not $svc -or $svc.Status -ne 'Running') {
+    Write-StageError 3 "Служба RustDesk не запустилась. Лог: $Log"
     Show-Note "Служба RustDesk не запустилась. Лог: $Log"
     exit 1
 }
@@ -246,6 +326,7 @@ function Set-RdOption([string]$Name, [string]$Value) {
     throw "Не удалось записать настройку $Name"
 }
 
+Write-Stage 4 'options' 'Сервер и белый список'
 try {
     Set-RdOption 'custom-rendezvous-server' $ServerIp
     Set-RdOption 'relay-server' $ServerIp
@@ -255,14 +336,17 @@ try {
     Set-RdOption 'verification-method' 'use-permanent-password'
 } catch {
     Write-Log $_.Exception.Message
+    Write-StageError 4 ("Настройка не завершилась. " + $_.Exception.Message)
     Show-Note ("Настройка не завершилась. " + $_.Exception.Message + " Лог: $Log")
     exit 1
 }
 
+Write-Stage 5 'password' 'Пароль'
 $marker = Join-Path $LogDir 'password-set'
+$password = ''
 $passwordLine = 'Пароль не менялся. Используйте тот, что уже отправляли в ТАСК.'
 if (-not (Test-Path -LiteralPath $marker)) {
-    $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'.ToCharArray()
+    $alphabet = $PasswordAlphabet.ToCharArray()
     $draw = New-Object byte[] 16
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     $rng.GetBytes($draw)
@@ -270,11 +354,24 @@ if (-not (Test-Path -LiteralPath $marker)) {
     $password = -join $chars
     $pwOut = Invoke-Rd @('--password', $password)
     if ($pwOut -notmatch 'Done') {
+        Write-StageError 5 "Постоянный пароль не установился: $pwOut"
         Show-Note "Постоянный пароль не установился: $pwOut. Лог: $Log"
         exit 1
     }
     Set-Content -LiteralPath $marker -Value 'set' -Encoding ASCII
     $passwordLine = "Пароль: $password"
+    Write-ResultFile '' $password
+    Write-Log 'password-generated'
+} else {
+    $password = Get-SavedPassword
+    if ($password -match ('^[' + $PasswordAlphabet + ']{16}$')) {
+        $passwordLine = "Пароль: $password"
+        Write-ResultFile '' $password
+        Write-Log 'password-recovered'
+    } else {
+        $password = ''
+        Write-Log 'password-unknown'
+    }
 }
 
 $id = ''
@@ -284,6 +381,7 @@ for ($i = 0; $i -lt 15; $i++) {
     Start-Sleep -Seconds 1
 }
 if ($id -notmatch '^[0-9A-Za-z]+$') {
+    Write-StageError 5 "ID не получен. Лог: $Log"
     Show-Note "ID не получен. Лог: $Log"
     exit 1
 }
@@ -305,6 +403,7 @@ try {
     }
 } catch {
     Write-Log $_.Exception.Message
+    Write-StageError 4 ("Настройка не завершилась. " + $_.Exception.Message)
     Show-Note ("Настройка не завершилась. " + $_.Exception.Message + " Лог: $Log")
     exit 1
 }
@@ -319,6 +418,8 @@ $passwordLine
 "@
 $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Доступ для ТАСК.txt'
 Set-Content -LiteralPath $desktop -Value $text -Encoding UTF8
+Write-ResultFile $id $password
+Write-Stage 6 'done' 'Готово'
 Write-Log 'ok'
 $passwordFresh = $passwordLine.StartsWith('Пароль:')
 # #region agent log
