@@ -1,0 +1,64 @@
+# RustDesk OSS на VPS Support Hub. Отдельный проект Compose, не сеть Hub.
+# PlanetaHost подтвердил relay 2026-12-07. Порты опубликованы на 0.0.0.0.
+# Веб-порты 21118 и 21119 намеренно не публикуются.
+
+name: rustdesk
+
+services:
+  hbbs:
+    container_name: rustdesk-hbbs
+    image: rustdesk/rustdesk-server:1.1.16@sha256:5c5d42feed1c85c54ffebaaf478dc2551e3efbab1b9ea97bc8bed5815f8c1d54
+    command: ["hbbs", "-k", "_"]
+    environment:
+      ALWAYS_USE_RELAY: "N"
+    volumes:
+      - ./data:/root
+    networks:
+      - rustdesk
+    ports:
+      - "0.0.0.0:21115:21115"
+      - "0.0.0.0:21116:21116"
+      - "0.0.0.0:21116:21116/udp"
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  hbbr:
+    container_name: rustdesk-hbbr
+    image: rustdesk/rustdesk-server:1.1.16@sha256:5c5d42feed1c85c54ffebaaf478dc2551e3efbab1b9ea97bc8bed5815f8c1d54
+    command: ["hbbr", "-k", "_"]
+    environment:
+      TOTAL_BANDWIDTH: "40"
+      SINGLE_BANDWIDTH: "40"
+      LIMIT_SPEED: "40"
+    volumes:
+      - ./data:/root
+    networks:
+      - rustdesk
+    ports:
+      - "0.0.0.0:21117:21117"
+    depends_on:
+      - hbbs
+    profiles:
+      - relay
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  rustdesk:
+    name: rustdesk
