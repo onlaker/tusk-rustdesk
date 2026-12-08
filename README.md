@@ -43,6 +43,8 @@ ss -lntu | grep -E '2111[5-7]'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 -ServerIp 203.0.113.10 -PublicKey "строка-из-id_ed25519.pub" -EngineerId "ваш-id"
 ```
 
+На чистом checkout `Tusk-Support-Setup.exe` в git нет (это артефакт). `New-TuskSupportClient.ps1` сам вызывает `client\ui\scripts\Build-TuskSupport.ps1`, если файла ещё нет в `client\dist\`. Для этого на машине сборки нужны Node.js 20+, Rust stable и MSVC linker (или user-space lld/xwin под `%LOCALAPPDATA%\tusk-build`). Окно можно собрать отдельно тем же `Build-TuskSupport.ps1`.
+
 Те же три поля можно положить в `client\tusk-support.client.json` (образец рядом, файл с живыми значениями в git не кладётся). Повторный запуск обновляет сервер и белый список и заново записывает тот же пароль. Пароль хранится в `C:\ProgramData\TuskSupport`. Если этой записи нет, создаётся новый. Карточка на рабочем столе в запись пароля не читается. Окно с ID и паролем появляется только после того, как этот пароль записан в оба файла настроек RustDesk и служба его не затёрла.
 
 Если RustDesk ещё нет, он старше 1.5.4 или версию не прочитать, файл ставит 1.5.4 из себя и сохраняет прежний ID. Та же или более новая версия остаётся на месте. На площадке ничего не скачивается. Приватный ключ в файл не входит.

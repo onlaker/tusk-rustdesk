@@ -88,13 +88,32 @@ shell.Run cmd, 0, True
 "@
 [System.IO.File]::WriteAllText((Join-Path $stage 'launch.vbs'), $vbs, [System.Text.Encoding]::ASCII)
 
-$uiCandidates = @(
-    (Join-Path $Root 'ui\dist\Tusk-Support-Setup.exe'),
-    (Join-Path (Split-Path (Split-Path $Root -Parent) -Parent) 'client\dist\Tusk-Support-Setup.exe')
-)
-$uiExe = $uiCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+function Find-UiSetupExe {
+    $candidates = @(
+        (Join-Path $Root 'dist\Tusk-Support-Setup.exe'),
+        (Join-Path $Root 'ui\src-tauri\target\release\tusk-support-setup.exe')
+    )
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}
+
+$uiExe = Find-UiSetupExe
 if (-not $uiExe) {
-    throw 'Нет окна Tusk-Support-Setup.exe из ветки ui/installer.'
+    $uiBuild = Join-Path $Root 'ui\scripts\Build-TuskSupport.ps1'
+    if (-not (Test-Path -LiteralPath $uiBuild)) {
+        throw "Нет исходников окна установщика: ожидался $uiBuild (ветка ui/installer должна быть в checkout)."
+    }
+    Write-Host 'Окно Tusk-Support-Setup.exe ещё не собрано. Запускаю client\ui\scripts\Build-TuskSupport.ps1 (нужны Node.js, Rust и MSVC/lld).'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uiBuild
+    if ($LASTEXITCODE -ne 0) {
+        throw "Сборка окна установщика не прошла (код $LASTEXITCODE). Соберите вручную: powershell -NoProfile -ExecutionPolicy Bypass -File .\client\ui\scripts\Build-TuskSupport.ps1"
+    }
+    $uiExe = Find-UiSetupExe
+}
+if (-not $uiExe) {
+    throw 'После сборки нет client\dist\Tusk-Support-Setup.exe. Проверьте вывод Build-TuskSupport.ps1.'
 }
 
 function Publish-IExpress([string]$StageDir, [string]$SedFile, [string]$Target, [string]$Launch, [string]$ShowWindow, [string[]]$Files) {
