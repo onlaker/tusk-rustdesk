@@ -3,3 +3,7 @@ data/**
 client/vendor/
 client/dist/
 client/tusk-support.client.json
+client/ui/node_modules/
+client/ui/dist/
+client/ui/src-tauri/target/
+client/ui/src-tauri/gen/
