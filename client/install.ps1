@@ -23,6 +23,38 @@ function Write-Log([string]$Message) {
     Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
 }
 
+$UiDir = Join-Path $env:LOCALAPPDATA 'TuskSupport'
+$script:UiStage = 1
+
+function Write-UiFile([string]$Name, [string]$Json) {
+    New-Item -ItemType Directory -Force -Path $UiDir | Out-Null
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText((Join-Path $UiDir $Name), $Json, $utf8)
+}
+
+function Write-UiStage([int]$Index, [string]$Id, [string]$Label) {
+    $script:UiStage = $Index
+    $json = '{"index":' + $Index + ',"total":6,"id":"' + $Id + '","label":"' + $Label + '"}'
+    Write-UiFile 'progress.json' $json
+    Write-Log ('progress ' + $Id)
+}
+
+function Write-UiError([string]$Detail) {
+    $safe = ([string]$Detail).Replace('\', '\\').Replace('"', '').Replace("`r", ' ').Replace("`n", ' ')
+    $index = $script:UiStage
+    if (-not $index) { $index = 1 }
+    $json = '{"index":' + $index + ',"total":6,"id":"error","label":"Не вышло","detail":"' + $safe + '"}'
+    try { Write-UiFile 'progress.json' $json } catch {}
+    Write-Log ('progress error ' + $Detail)
+}
+
+function Write-UiResult([string]$IdValue, [string]$PasswordValue) {
+    $safeId = ([string]$IdValue).Replace('\', '\\').Replace('"', '')
+    $safePw = ([string]$PasswordValue).Replace('\', '\\').Replace('"', '')
+    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '"}'
+    Write-UiFile 'result.json' $json
+}
+
 function Pump-Ui {
     if ($script:Form) {
         [System.Windows.Forms.Application]::DoEvents()
@@ -31,8 +63,31 @@ function Pump-Ui {
 
 function Set-Status([string]$Text) {
     Write-Log $Text
-    if ($script:ResultBox -and -not $script:Finished) {
-        $script:ResultBox.Text = $Text
+    if ($script:Subtitle) { $script:Subtitle.Text = $Text }
+    Pump-Ui
+}
+
+function Set-Stage([int]$Index) {
+    if (-not $script:StageLabels) { return }
+    for ($i = 0; $i -lt $script:StageLabels.Count; $i++) {
+        $label = $script:StageLabels[$i]
+        $mark = $script:StageMarks[$i]
+        if ($i -lt $Index) {
+            $mark.Text = 'v'
+            $mark.ForeColor = [System.Drawing.Color]::FromArgb(27, 122, 78)
+            $label.ForeColor = [System.Drawing.Color]::FromArgb(90, 104, 116)
+            $label.Font = $script:StageFont
+        } elseif ($i -eq $Index) {
+            $mark.Text = [string]($i + 1)
+            $mark.ForeColor = [System.Drawing.Color]::FromArgb(15, 76, 129)
+            $label.ForeColor = [System.Drawing.Color]::FromArgb(18, 38, 58)
+            $label.Font = $script:StageFontBold
+        } else {
+            $mark.Text = [string]($i + 1)
+            $mark.ForeColor = [System.Drawing.Color]::FromArgb(176, 184, 192)
+            $label.ForeColor = [System.Drawing.Color]::FromArgb(150, 158, 166)
+            $label.Font = $script:StageFont
+        }
     }
     Pump-Ui
 }
@@ -225,7 +280,7 @@ function Stop-RustDeskWindows {
     foreach ($proc in $procs) {
         $cmd = [string]$proc.CommandLine
         if (-not $cmd) { continue }
-        if ($cmd -match '--service') { continue }
+        if ($cmd -match '--service' -or $cmd -match '--server') { continue }
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
         Write-Log ('closed-ui ' + $proc.ProcessId)
     }
@@ -321,18 +376,86 @@ function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
     Write-Log 'id-restored'
 }
 
-function Set-PermanentPassword([string]$Password) {
-    $last = ''
-    for ($i = 0; $i -lt 8; $i++) {
-        $last = Invoke-Rd @('--password', $Password)
-        if (Test-Done $last) {
-            Write-Log 'password-accepted'
+function Wait-ServiceRunning {
+    $deadline = (Get-Date).AddSeconds(40)
+    do {
+        $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -eq 'Running') { return }
+        if ($svc) { Start-Service -Name RustDesk -ErrorAction SilentlyContinue }
+        Start-Sleep -Seconds 1
+        Pump-Ui
+    } while ((Get-Date) -lt $deadline)
+    throw 'Служба RustDesk не запустилась.'
+}
+
+function Read-TomlPassword([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line -match "^\s*password\s*=\s*'([^']*)'" -or $line -match '^\s*password\s*=\s*"([^"]*)"') {
+            return $Matches[1]
+        }
+    }
+    return $null
+}
+
+function Write-TomlPassword([string]$Path, [string]$Value) {
+    if (-not (Test-Path -LiteralPath $Path)) { throw 'Файл настроек RustDesk не найден.' }
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($line) }
+    $found = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match "^\s*password\s*=\s*'[^']*'" -or $lines[$i] -match '^\s*password\s*=\s*"[^"]*"') {
+            $quote = "'"
+            if ($lines[$i].Contains('"')) { $quote = '"' }
+            $indent = ''
+            if ($lines[$i] -match '^(\s*)') { $indent = $Matches[1] }
+            $lines[$i] = $indent + 'password = ' + $quote + $Value + $quote
+            $found = $true
+            break
+        }
+    }
+    if (-not $found) { throw 'В настройках RustDesk нет поля пароля.' }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($Path, $lines.ToArray(), $utf8)
+}
+
+function Publish-PasswordToService([string]$Password) {
+    # RustDesk 1.5.4 accepts the incoming password from the plain value in these
+    # two files. --password stores a blob the running service does not accept.
+    $paths = @(
+        (Join-Path $env:APPDATA 'RustDesk\config\RustDesk.toml'),
+        'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml'
+    )
+    foreach ($path in $paths) {
+        if ($null -eq (Read-TomlPassword $path)) { throw 'В настройках RustDesk нет поля пароля.' }
+    }
+    Stop-RustDeskCompletely
+    foreach ($path in $paths) { Write-TomlPassword $path $Password }
+    Start-Service -Name RustDesk
+    Wait-ServiceRunning
+    $deadline = (Get-Date).AddSeconds(8)
+    do {
+        $stored = $true
+        foreach ($path in $paths) {
+            if ((Read-TomlPassword $path) -ne $Password) { $stored = $false }
+        }
+        if ($stored) {
+            Write-Log 'password-stored'
             return
         }
         Start-Sleep -Seconds 1
         Pump-Ui
-    }
-    throw 'Постоянный пароль не установился.'
+    } while ((Get-Date) -lt $deadline)
+    throw 'Служба не сохранила постоянный пароль.'
+}
+
+function Set-SupportOptions {
+    Set-RdOption 'custom-rendezvous-server' $ServerIp
+    Set-RdOption 'relay-server' $ServerIp
+    Set-RdOption 'key' $PublicKey
+    Set-RdOption 'id-whitelist' $EngineerId
+    Set-RdOption 'approve-mode' 'password'
+    Set-RdOption 'verification-method' 'use-permanent-password'
 }
 
 function Assert-Options {
@@ -355,9 +478,11 @@ function Invoke-Install {
     Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     Write-Log 'start'
+    Write-UiStage 1 'rights' 'Права администратора'
     $setup = Join-Path $PSScriptRoot 'rustdesk-setup.exe'
     if (-not (Test-Path -LiteralPath $setup)) { throw 'Рядом со скриптом нет установщика RustDesk.' }
 
+    Write-UiStage 2 'install' 'Установка RustDesk'
     Set-Status 'Проверяется установленный RustDesk.'
     $script:RustDeskExe = Resolve-RustDeskExe
     $installed = Get-ExeRustDeskVersion $script:RustDeskExe
@@ -381,26 +506,18 @@ function Invoke-Install {
         Install-BundledRustDesk $setup $idBefore
     } else {
         Set-Status ('Уже стоит RustDesk ' + $installed + '. Файлы программы не меняем.')
-        Ensure-Service
     }
+    Write-UiStage 3 'service' 'Служба'
+    Ensure-Service
 
+    Write-UiStage 4 'options' 'Сервер и белый список'
     Set-Status 'Записываются сервер и белый список.'
-    Set-RdOption 'custom-rendezvous-server' $ServerIp
-    Set-RdOption 'relay-server' $ServerIp
-    Set-RdOption 'key' $PublicKey
-    Set-RdOption 'id-whitelist' $EngineerId
-    Set-RdOption 'approve-mode' 'password'
-
-    Set-Status 'Записывается постоянный пароль.'
-    $password = Get-SavedPassword
-    Set-PermanentPassword $password
-    Set-RdOption 'verification-method' 'use-permanent-password'
+    Set-SupportOptions
     try {
         Assert-Options
     } catch {
         Write-Log 'options-retry'
-        Set-PermanentPassword $password
-        Set-RdOption 'verification-method' 'use-permanent-password'
+        Set-SupportOptions
         Assert-Options
     }
 
@@ -411,6 +528,11 @@ function Invoke-Install {
         throw 'После обновления ID изменился, вернуть прежний не удалось.'
     }
     Write-Record 'rustdesk-id.txt' $id
+
+    Write-UiStage 5 'password' 'Пароль'
+    Set-Status 'Записывается постоянный пароль в службу.'
+    $password = Get-SavedPassword
+    Publish-PasswordToService $password
     Stop-RustDeskWindows
     $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
     if (-not $svc -or $svc.Status -ne 'Running') { throw 'Служба RustDesk не запустилась.' }
@@ -426,6 +548,8 @@ ID: $id
     $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Доступ для ТАСК.txt'
     $utf8bom = New-Object System.Text.UTF8Encoding $true
     [System.IO.File]::WriteAllText($desktop, $text.Trim() + "`r`n", $utf8bom)
+    Write-UiResult $id $password
+    Write-UiStage 6 'done' 'Готово'
     Write-Log 'ok'
     return $text.Trim()
 }
@@ -472,33 +596,89 @@ function Show-Installer {
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $form.ControlBox = $false
-    $form.ClientSize = New-Object System.Drawing.Size 560, 340
+    $form.ClientSize = New-Object System.Drawing.Size 560, 520
+    $form.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
     $form.Font = New-Object System.Drawing.Font 'Segoe UI', 11
     $form.Add_FormClosing({
         if (-not $script:Finished) { $_.Cancel = $true }
     })
 
+    $header = New-Object System.Windows.Forms.Panel
+    $header.Dock = 'Top'
+    $header.Height = 78
+    $header.BackColor = [System.Drawing.Color]::FromArgb(18, 42, 69)
+    $title = New-Object System.Windows.Forms.Label
+    $title.Text = 'Доступ для ТАСК'
+    $title.ForeColor = [System.Drawing.Color]::White
+    $title.Font = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]16, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+    $title.AutoSize = $false
+    $title.SetBounds(20, 12, 520, 32)
+    $subtitle = New-Object System.Windows.Forms.Label
+    $script:Subtitle = $subtitle
+    $subtitle.Text = 'Подготовка'
+    $subtitle.ForeColor = [System.Drawing.Color]::FromArgb(198, 214, 230)
+    $subtitle.Font = New-Object System.Drawing.Font 'Segoe UI', 10
+    $subtitle.AutoSize = $false
+    $subtitle.SetBounds(22, 44, 516, 24)
+    $header.Controls.Add($title)
+    $header.Controls.Add($subtitle)
+
+    $steps = New-Object System.Windows.Forms.Panel
+    $script:StepsPanel = $steps
+    $steps.Dock = 'Top'
+    $steps.Height = 210
+    $steps.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
+    $script:StageFont = New-Object System.Drawing.Font 'Segoe UI', 11
+    $script:StageFontBold = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]11, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
+    $names = @('Права администратора', 'Версия RustDesk', 'Служба', 'Сервер и белый список', 'Пароль', 'Готово')
+    $script:StageLabels = @()
+    $script:StageMarks = @()
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $mark = New-Object System.Windows.Forms.Label
+        $mark.Text = [string]($i + 1)
+        $mark.TextAlign = 'MiddleCenter'
+        $mark.Font = $script:StageFontBold
+        $mark.SetBounds(24, 12 + ($i * 32), 28, 28)
+        $label = New-Object System.Windows.Forms.Label
+        $label.Text = $names[$i]
+        $label.AutoSize = $false
+        $label.TextAlign = 'MiddleLeft'
+        $label.SetBounds(60, 12 + ($i * 32), 460, 28)
+        $steps.Controls.Add($mark)
+        $steps.Controls.Add($label)
+        $script:StageMarks += $mark
+        $script:StageLabels += $label
+    }
+    Set-Stage 0
+
     $box = New-Object System.Windows.Forms.TextBox
     $script:ResultBox = $box
     $box.Multiline = $true
     $box.ReadOnly = $true
+    $box.BorderStyle = 'None'
     $box.ScrollBars = 'Vertical'
     $box.Dock = 'Fill'
-    $box.Font = New-Object System.Drawing.Font 'Segoe UI', 12
-    $box.Text = 'Подготовка.'
+    $box.Visible = $false
+    $box.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
+    $box.Font = New-Object System.Drawing.Font 'Segoe UI', 13
 
     $ok = New-Object System.Windows.Forms.Button
     $script:OkButton = $ok
     $ok.Text = 'OK'
     $ok.Dock = 'Bottom'
-    $ok.Height = 42
+    $ok.Height = 44
     $ok.Enabled = $false
+    $ok.FlatStyle = 'Flat'
+    $ok.BackColor = [System.Drawing.Color]::FromArgb(18, 42, 69)
+    $ok.ForeColor = [System.Drawing.Color]::White
     $ok.Add_Click({
         $script:Finished = $true
         $script:Form.Close()
     })
 
     $form.Controls.Add($box)
+    $form.Controls.Add($steps)
+    $form.Controls.Add($header)
     $form.Controls.Add($ok)
     $form.AcceptButton = $ok
     $form.Add_Shown({
@@ -506,6 +686,7 @@ function Show-Installer {
         try {
             $text = Invoke-Install
             $script:ResultBox.Text = $text
+            $script:ResultBox.Visible = $true
             $script:ResultBox.SelectAll()
             $script:Finished = $true
             $script:OkButton.Enabled = $true
@@ -516,6 +697,7 @@ function Show-Installer {
             $message = $_.Exception.Message
             Write-Log ('error ' + $message)
             $script:ResultBox.Text = "Установка не завершилась.`r`n`r`n$message`r`n`r`nФайл на рабочем столе не обновлён. Запустите установщик ещё раз."
+            $script:ResultBox.Visible = $true
             $script:Finished = $true
             $script:OkButton.Enabled = $true
             $form.ControlBox = $true
@@ -580,6 +762,18 @@ function Invoke-SelfTest {
         Write-Host 'FAIL password-variety'
         $script:SelfTestFailed = $true
     }
+    $toml = Join-Path $env:TEMP ('tusk-pw-' + [guid]::NewGuid().ToString('n') + '.toml')
+    try {
+        [System.IO.File]::WriteAllText($toml, "password = 'old'`r`nsalt = 'abc'`r`n")
+        Write-TomlPassword $toml 'NewPass1234567890'
+        Assert-Equal 'toml-password' (Read-TomlPassword $toml) 'NewPass1234567890'
+        if (([System.IO.File]::ReadAllText($toml)) -notmatch "salt = 'abc'") {
+            Write-Host 'FAIL toml-salt'
+            $script:SelfTestFailed = $true
+        }
+    } finally {
+        Remove-Item -LiteralPath $toml -Force -ErrorAction SilentlyContinue
+    }
     if ($script:SelfTestFailed) { return 1 }
     return 0
 }
@@ -588,9 +782,14 @@ if ($args -contains '-SelfTest') {
     exit (Invoke-SelfTest)
 }
 
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$principal = New-Object Security.Principal.WindowsPrincipal($identity)
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Invoke-Elevate
+try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Invoke-Elevate
+    }
+    Invoke-Install
+} catch {
+    Write-UiError $_.Exception.Message
+    exit 1
 }
-Show-Installer
