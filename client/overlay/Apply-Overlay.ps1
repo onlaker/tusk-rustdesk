@@ -23,18 +23,30 @@ function Get-PinMap([string]$Path) {
     return $map
 }
 
+function Get-Newline([string]$Text) {
+    if ($Text.Contains("`r`n")) { return "`r`n" }
+    return "`n"
+}
+
+function Convert-Newlines([string]$Text, [string]$Newline) {
+    return $Text.Replace("`r`n", "`n").Replace("`n", $Newline)
+}
+
 function Replace-Once([string]$Path, [string]$Old, [string]$New, [string]$Label) {
     $utf8 = New-Object System.Text.UTF8Encoding $false
     $text = [System.IO.File]::ReadAllText($Path, $utf8)
-    if ($text.Contains($New) -and -not $text.Contains($Old)) {
+    $nl = Get-Newline $text
+    $oldN = Convert-Newlines $Old $nl
+    $newN = Convert-Newlines $New $nl
+    if ($text.Contains($newN) -and -not $text.Contains($oldN)) {
         Write-Host ("skip already applied: {0}" -f $Label)
         return
     }
-    $idx = $text.IndexOf($Old)
+    $idx = $text.IndexOf($oldN)
     if ($idx -lt 0) { throw "Overlay replace failed ($Label): pattern not found in $Path" }
-    $next = $text.IndexOf($Old, $idx + $Old.Length)
+    $next = $text.IndexOf($oldN, $idx + $oldN.Length)
     if ($next -ge 0) { throw "Overlay replace failed ($Label): pattern not unique in $Path" }
-    $text = $text.Remove($idx, $Old.Length).Insert($idx, $New)
+    $text = $text.Remove($idx, $oldN.Length).Insert($idx, $newN)
     [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
@@ -45,9 +57,12 @@ function Ensure-InsertAfter([string]$Path, [string]$Marker, [string]$Insert, [st
         Write-Host ("skip already present: {0}" -f $Label)
         return
     }
-    $idx = $text.IndexOf($Marker)
+    $nl = Get-Newline $text
+    $markerN = Convert-Newlines $Marker $nl
+    $insertN = Convert-Newlines $Insert $nl
+    $idx = $text.IndexOf($markerN)
     if ($idx -lt 0) { throw "Overlay insert failed ($Label): marker not found in $Path" }
-    $text = $text.Insert($idx + $Marker.Length, $Insert)
+    $text = $text.Insert($idx + $markerN.Length, $insertN)
     [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
@@ -104,16 +119,14 @@ Replace-Once $configRs `
 $lockDst = Join-Path $root 'src\tuskdesk_lock.rs'
 Copy-Item -LiteralPath $lockSrc -Destination $lockDst -Force
 
+# Marker is EOL-agnostic via Ensure-InsertAfter (Windows git often checks out CRLF).
 $libInsert = @"
 
 #[allow(dead_code)]
 mod tuskdesk_lock;
 pub use tuskdesk_lock::{about_line, TUSKDESK_PRODUCT_VERSION};
 "@
-Ensure-InsertAfter $libRs "mod version;`npub use version::*;" $libInsert 'mod tuskdesk_lock' 'lib.rs mod (lf)'
-if (-not ([System.IO.File]::ReadAllText($libRs).Contains('mod tuskdesk_lock'))) {
-    Ensure-InsertAfter $libRs "mod version;`r`npub use version::*;" $libInsert.Replace("`n", "`r`n") 'mod tuskdesk_lock' 'lib.rs mod (crlf)'
-}
+Ensure-InsertAfter $libRs "mod version;`npub use version::*;" $libInsert 'mod tuskdesk_lock' 'lib.rs mod'
 
 # End of load_custom_client(): always apply Tuskdesk lock (both call sites).
 $commonOld = @'
@@ -132,10 +145,11 @@ $commonNew = @'
 fn read_custom_client_advanced_settings
 '@
 Replace-Once $commonRs $commonOld $commonNew 'load_tuskdesk_lock at end of load_custom_client'
-# Debug-only early return also needs the lock.
+# Debug-only early return also needs the lock (EOL-agnostic).
 $commonText = [System.IO.File]::ReadAllText($commonRs, $utf8)
-$dbgOld = "read_custom_client(data.trim());`n        return;"
-$dbgNew = "read_custom_client(data.trim());`n        crate::tuskdesk_lock::load_tuskdesk_lock();`n        return;"
+$nlCommon = Get-Newline $commonText
+$dbgOld = Convert-Newlines "read_custom_client(data.trim());`n        return;" $nlCommon
+$dbgNew = Convert-Newlines "read_custom_client(data.trim());`n        crate::tuskdesk_lock::load_tuskdesk_lock();`n        return;" $nlCommon
 if ($commonText.Contains($dbgOld) -and -not $commonText.Contains($dbgNew)) {
     $commonText = $commonText.Replace($dbgOld, $dbgNew)
     [System.IO.File]::WriteAllText($commonRs, $commonText, $utf8)
