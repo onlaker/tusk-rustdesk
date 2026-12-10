@@ -39,19 +39,28 @@ ss -lntu | grep -E '2111[5-7]'
 
 Человек на площадке запускает EXE и видит окно установщика: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
 
-Сборка на машине с Windows (есть публичный IP VPS, строка из `data/id_ed25519.pub`, ваш ID инженера):
+Сборка на машине с Windows. **`New-TuskSupportClient.ps1` без аргументов не работает**, пока не заполнен `client\tusk-support.client.json` (файл в `.gitignore`; образец рядом). Нужны три значения с вашего VPS:
+
+| Параметр | Откуда |
+| --- | --- |
+| `-ServerIp` | публичный IPv4 VPS (не `127.0.0.1` / `0.0.0.0`) |
+| `-PublicKey` | одна строка из `data\id_ed25519.pub` после `scripts/up.sh` |
+| `-EngineerId` | ваш RustDesk ID инженера (белый список) |
 
 ```powershell
+# из корня репо; подставьте свои значения (в репозитории их нет)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
-  -ServerIp 203.0.113.10 -PublicKey "строка-из-id_ed25519.pub" -EngineerId "ваш-id"
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -EngineerId "<ваш-rustdesk-id>"
 ```
+
+Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните `serverIp` / `publicKey` / `engineerId`, и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
 `Build-Tuskdesk.ps1` клонирует pin, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe` (нужны Flutter/Rust/vcpkg/VS — как у upstream RustDesk).
 
-`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld).
-
-Те же три поля можно положить в `client\tusk-support.client.json` (образец рядом). Пароль хранится в `C:\ProgramData\Tuskdesk`.
+`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 
 ### Поведение установщика
 

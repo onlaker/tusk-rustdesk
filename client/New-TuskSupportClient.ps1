@@ -39,22 +39,41 @@ $ServerIp = ([string]$ServerIp).Trim()
 $PublicKey = ([string]$PublicKey).Trim()
 $EngineerId = ([string]$EngineerId).Trim()
 
+$usage = @'
+Обязательные параметры упаковки Tuskdesk (args или client\tusk-support.client.json):
+  -ServerIp   публичный IPv4 VPS (не 127.0.0.1 / 0.0.0.0)
+  -PublicKey  одна строка из data\id_ed25519.pub (не приватный id_ed25519)
+  -EngineerId один RustDesk ID инженера (буквы/цифры)
+
+Пример:
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "ваш-id"
+'@
+
+if (-not $ServerIp -or -not $PublicKey -or -not $EngineerId) {
+    $missing = @()
+    if (-not $ServerIp) { $missing += '-ServerIp' }
+    if (-not $PublicKey) { $missing += '-PublicKey' }
+    if (-not $EngineerId) { $missing += '-EngineerId' }
+    throw ("Не задано: {0}. Без аргументов скрипт не упаковывает клиент.`n{1}" -f ($missing -join ', '), $usage)
+}
+
 if ($ServerIp -notmatch '^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$') {
-    throw 'Нужен публичный IPv4 этого VPS. 127.0.0.1 и 0.0.0.0 в клиент не кладём.'
+    throw ("-ServerIp должен быть публичным IPv4 VPS. Сейчас: '{0}'.`n{1}" -f $ServerIp, $usage)
 }
 if ($ServerIp -eq '127.0.0.1' -or $ServerIp -eq '0.0.0.0') {
-    throw 'В клиент кладётся публичный IP VPS, не адрес localhost.'
+    throw ("В клиент кладётся публичный IP VPS, не localhost. Сейчас: '{0}'.`n{1}" -f $ServerIp, $usage)
 }
 try {
     $keyBytes = [Convert]::FromBase64String($PublicKey)
 } catch {
-    throw 'PublicKey должен быть одной строкой из data/id_ed25519.pub. Приватный id_ed25519 передавать нельзя.'
+    throw ("-PublicKey должен быть одной строкой из data\id_ed25519.pub (Base64). Приватный id_ed25519 передавать нельзя.`n{0}" -f $usage)
 }
 if ($keyBytes.Length -ne 32) {
-    throw 'PublicKey должен декодироваться в 32 байта. Это файл id_ed25519.pub, не id_ed25519.'
+    throw ("-PublicKey должен декодироваться в 32 байта (файл id_ed25519.pub, не id_ed25519).`n{0}" -f $usage)
 }
 if ($EngineerId -notmatch '^[0-9A-Za-z]{6,32}$') {
-    throw 'Нужен один RustDesk ID инженера: буквы и цифры, без запятых и без звёздочек.'
+    throw ("-EngineerId: один RustDesk ID инженера, буквы и цифры 6–32 символа, без запятых и '*'. Сейчас: '{0}'.`n{1}" -f $EngineerId, $usage)
 }
 
 $templatePath = Join-Path $Root 'install.ps1'

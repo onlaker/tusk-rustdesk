@@ -32,7 +32,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskd
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
-  -ServerIp ... -PublicKey ... -EngineerId ...
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -EngineerId "<ваш-rustdesk-id>"
 ```
 
-Это упакует offline IExpress-обёртку и рядом положит AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`.
+Без этих трёх параметров (или заполненного `client\tusk-support.client.json`) упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`.
