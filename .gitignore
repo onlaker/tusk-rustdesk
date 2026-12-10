@@ -7,5 +7,5 @@ client/ui/node_modules/
 client/ui/dist/
 client/ui/src-tauri/target/
 client/ui/src-tauri/gen/
-# Local overlay checkout / build scratch (Build-Tuskdesk.ps1 default lives under %LOCALAPPDATA%)
+# Local overlay checkout / build scratch (Build-Tuskdesk.ps1 default: %SystemDrive%\tuskdesk-build\)
 client/overlay/work/

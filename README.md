@@ -58,7 +58,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните `serverIp` / `publicKey` / `engineerId`, и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
-`Build-Tuskdesk.ps1` клонирует pin, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe` (нужны Flutter/Rust/vcpkg/VS — как у upstream RustDesk).
+`Build-Tuskdesk.ps1` клонирует pin в **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII-only; не `%LOCALAPPDATA%` — кириллица/пробел в пути профиля ломает Windows linker), накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe` (нужны Flutter/Rust/vcpkg/VS — как у upstream RustDesk). Override: `-WorkRoot` / `$env:TUSKDESK_BUILD_ROOT`.
 
 `New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 

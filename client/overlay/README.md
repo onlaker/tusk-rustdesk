@@ -22,7 +22,17 @@
 
 ## Сборка Windows
 
+Checkout/build по умолчанию: **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII, без пробелов).  
+Не используем `%LOCALAPPDATA%` — кириллица/пробел в профиле (например `C:\Users\Кирилл Ли\...`) ломает GNU `link` / RustDesk Windows build.
+
+Переопределение: `-WorkRoot C:\other\ascii-path` или `$env:TUSKDESK_BUILD_ROOT`. Небезопасный путь скрипт отклонит или автопереключит на default.
+
 ```powershell
+# optional: wipe previous cache
+Remove-Item -Recurse -Force "$env:SystemDrive\tuskdesk-build\rustdesk-1.5.4" -ErrorAction SilentlyContinue
+# optional: also wipe old LOCALAPPDATA cache if it exists
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\tuskdesk-build" -ErrorAction SilentlyContinue
+
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
 ```
 

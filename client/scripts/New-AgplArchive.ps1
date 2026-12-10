@@ -31,17 +31,21 @@ $pin = Get-PinMap $PinFile
 if (-not $OutDir) { $OutDir = Join-Path $ClientRoot 'dist' }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
+# Keep scratch under ASCII SystemDrive path - %TEMP% often lives under a Cyrillic profile.
 if (-not $WorkRoot) {
-    $WorkRoot = Join-Path $env:TEMP ('tuskdesk-agpl-' + [guid]::NewGuid().ToString('n'))
+    $drive = $env:SystemDrive
+    if ([string]::IsNullOrWhiteSpace($drive)) { $drive = 'C:' }
+    $WorkRoot = Join-Path $drive ('tuskdesk-build\agpl-' + [guid]::NewGuid().ToString('n'))
 }
 $stage = Join-Path $WorkRoot 'stage'
+$upstreamRoot = Join-Path $WorkRoot 'upstream'
 if (Test-Path -LiteralPath $WorkRoot) { Remove-Item -LiteralPath $WorkRoot -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 # 1) Pinned upstream tree with overlay applied (full sources for this binary).
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildOverlay -WorkRoot (Join-Path $WorkRoot 'upstream') -SkipBuild
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $BuildOverlay -WorkRoot $upstreamRoot -SkipBuild
 if ($LASTEXITCODE -ne 0) { throw "Build-Tuskdesk -SkipBuild failed: $LASTEXITCODE" }
-$upstreamRepo = Join-Path $WorkRoot ('upstream\rustdesk')
+$upstreamRepo = Join-Path $upstreamRoot 'rustdesk'
 if (-not (Test-Path -LiteralPath $upstreamRepo)) {
     throw "Overlay checkout missing at $upstreamRepo"
 }
