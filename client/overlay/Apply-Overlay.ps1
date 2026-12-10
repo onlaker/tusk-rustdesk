@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $OverlayRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PinFile = Join-Path $OverlayRoot 'upstream.pin'
+$BrandRoot = Join-Path $OverlayRoot 'brand'
 
 function Get-PinMap([string]$Path) {
     $map = @{}
@@ -50,7 +51,18 @@ function Ensure-InsertAfter([string]$Path, [string]$Marker, [string]$Insert, [st
     [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
+function Copy-BrandFile([string]$Name, [string]$Dest) {
+    $src = Join-Path $BrandRoot $Name
+    if (-not (Test-Path -LiteralPath $src)) { throw "Missing brand asset: $src" }
+    $destDir = Split-Path -Parent $Dest
+    if (-not (Test-Path -LiteralPath $destDir)) {
+        New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+    }
+    Copy-Item -LiteralPath $src -Destination $Dest -Force
+}
+
 if (-not (Test-Path -LiteralPath $PinFile)) { throw "Missing $PinFile" }
+if (-not (Test-Path -LiteralPath $BrandRoot)) { throw "Missing brand assets: $BrandRoot" }
 $pin = Get-PinMap $PinFile
 $root = (Resolve-Path -LiteralPath $RustDeskRoot).Path
 $cargo = Join-Path $root 'Cargo.toml'
@@ -59,11 +71,12 @@ $libRs = Join-Path $root 'src\lib.rs'
 $commonRs = Join-Path $root 'src\common.rs'
 $windowsRs = Join-Path $root 'src\platform\windows.rs'
 $aboutDart = Join-Path $root 'flutter\lib\desktop\pages\desktop_setting_page.dart'
+$themeDart = Join-Path $root 'flutter\lib\common.dart'
 $buildRs = Join-Path $root 'build.rs'
 $lockSrc = Join-Path $OverlayRoot 'src\tuskdesk_lock.rs'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 
-foreach ($p in @($cargo, $configRs, $libRs, $commonRs, $windowsRs, $aboutDart, $buildRs, $lockSrc)) {
+foreach ($p in @($cargo, $configRs, $libRs, $commonRs, $windowsRs, $aboutDart, $themeDart, $buildRs, $lockSrc)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "Expected file missing: $p" }
 }
 
@@ -153,10 +166,49 @@ res.set_icon("res/icon.ico")
     [System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
 }
 
+# --- Visual polish: icons (app / tray / Flutter asset) ---
+$res = Join-Path $root 'res'
+Copy-BrandFile 'icon.ico' (Join-Path $res 'icon.ico')
+Copy-BrandFile 'icon.png' (Join-Path $res 'icon.png')
+Copy-BrandFile 'tray-icon.ico' (Join-Path $res 'tray-icon.ico')
+Copy-BrandFile '32x32.png' (Join-Path $res '32x32.png')
+Copy-BrandFile '64x64.png' (Join-Path $res '64x64.png')
+Copy-BrandFile '128x128.png' (Join-Path $res '128x128.png')
+Copy-BrandFile '128x128@2x.png' (Join-Path $res '128x128@2x.png')
+Copy-BrandFile 'icon.svg' (Join-Path $root 'flutter\assets\icon.svg')
+Write-Host 'brand icons copied into res/ and flutter/assets/'
+
+# --- Visual polish: Flutter theme navy ---
+Replace-Once $themeDart `
+    'static const Color accent = Color(0xFF0071FF);' `
+    'static const Color accent = Color(0xFF033988);' `
+    'MyTheme.accent'
+Replace-Once $themeDart `
+    'static const Color accent50 = Color(0x770071FF);' `
+    'static const Color accent50 = Color(0x77033988);' `
+    'MyTheme.accent50'
+Replace-Once $themeDart `
+    'static const Color accent80 = Color(0xAA0071FF);' `
+    'static const Color accent80 = Color(0xAA033988);' `
+    'MyTheme.accent80'
+Replace-Once $themeDart `
+    'static const Color idColor = Color(0xFF00B6F0);' `
+    'static const Color idColor = Color(0xFF1A6BB5);' `
+    'MyTheme.idColor'
+Replace-Once $themeDart `
+    'static const Color button = Color(0xFF2C8CFF);' `
+    'static const Color button = Color(0xFF033988);' `
+    'MyTheme.button'
+Replace-Once $themeDart `
+    '  return Color(0xFF2C8CFF);' `
+    '  return Color(0xFF033988);' `
+    'msgbox default color'
+
+# --- About: dual-version + AGPL + navy banner ---
 $about = [System.IO.File]::ReadAllText($aboutDart, $utf8)
 $about = $about.Replace(
     "title: translate('About RustDesk')",
-    "title: 'About Tuskdesk'")
+    "title: 'О Tuskdesk'")
 $lit = @'
               SelectionArea(
                   child: Text('${translate('Version')}: $version')
@@ -167,25 +219,28 @@ $aboutNew = @'
                   child: Text('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
-                  child: Text('Based on RustDesk (AGPL-3.0). Source archive ships next to this installer.')
+                  child: Text('На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('Если архив недоступен — свяжитесь с ТАСК.')
                       .marginSymmetric(vertical: 4.0)),
 '@
-if ($about.Contains('на базе RustDesk')) {
-    Write-Host 'About dual-version already present'
-} elseif ($about.Contains($lit)) {
+if ($about.Contains($lit)) {
     $about = $about.Replace($lit, $aboutNew)
+} elseif ($about.Contains($lit.Replace("`n", "`r`n"))) {
+    $about = $about.Replace($lit.Replace("`n", "`r`n"), $aboutNew.Replace("`n", "`r`n"))
+} elseif ($about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
+    Write-Host 'About dual-version already present'
 } else {
-    $litCrlf = $lit.Replace("`n", "`r`n")
-    $aboutNewCrlf = $aboutNew.Replace("`n", "`r`n")
-    if ($about.Contains($litCrlf)) {
-        $about = $about.Replace($litCrlf, $aboutNewCrlf)
-    } else {
-        throw 'About Version block not found for dual-version patch'
-    }
+    throw 'About Version block not found for dual-version patch'
 }
+# Prefer Russian AGPL lines if an older English overlay was applied.
+$about = $about.Replace(
+    'Based on RustDesk (AGPL-3.0). Source archive ships next to this installer.',
+    'На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
+# Banner: RustDesk blue → Tuskdesk navy.
+$about = $about.Replace('Color(0xFF2c8cff)', 'Color(0xFF033988)')
+$about = $about.Replace('Color(0xFF2C8CFF)', 'Color(0xFF033988)')
 [System.IO.File]::WriteAllText($aboutDart, $about, $utf8)
 
 Write-Host ("Tuskdesk overlay applied to {0} (upstream {1}, product {2})" -f $root, $pin.upstream_tag, $pin.product_version)

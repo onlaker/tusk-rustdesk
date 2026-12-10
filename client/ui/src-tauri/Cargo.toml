@@ -1,8 +1,8 @@
 [package]
 name = "tusk-support-setup"
-version = "1.0.0"
-description = "TUSK support access installer"
-authors = ["TUSK ROBOTS"]
+version = "0.2.0"
+description = "Tuskdesk installer (Доступ для ТАСК)"
+authors = ["TuskRobots"]
 edition = "2021"
 
 [build-dependencies]

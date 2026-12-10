@@ -66,7 +66,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 Сервер и ключ зашиты в `tuskdesk-lock.json` и поднимаются в `OVERWRITE_SETTINGS` — смена через штатный UI недоступна. In-app auto-update выключен. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4`.
 
-На площадке ничего не скачивается. Приватный ключ в файл не входит. Visual polish (иконки/тема), code signing и свой update-канал — вне этого релиза.
+На площадке ничего не скачивается. Приватный ключ в файл не входит. Иконки и тема Tuskdesk (navy/white) — в `client/overlay/brand/`. Code signing и свой update-канал — вне этого релиза.
 
 ### Приёмка (кратко)
 

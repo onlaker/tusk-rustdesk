@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tusk Support",
-  "version": "1.0.0",
-  "identifier": "com.tuskrobots.tusksupport",
+  "productName": "Tuskdesk",
+  "version": "0.2.0",
+  "identifier": "com.tuskrobots.tuskdesk",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "TUSK ROBOTS — Доступ для ТАСК",
+        "title": "Tuskdesk — Доступ для ТАСК",
         "width": 960,
         "height": 640,
         "minWidth": 880,
