@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import markIcon from "./assets/tuskdesk-mark.png";
 
 type Phase = "start" | "progress" | "result" | "error";
 
@@ -30,7 +31,7 @@ type BeginPayload = {
 
 const STEPS = [
   { n: 1, title: "Права администратора" },
-  { n: 2, title: "Установка RustDesk" },
+  { n: 2, title: "Установка Tuskdesk" },
   { n: 3, title: "Служба" },
   { n: 4, title: "Сервер и белый список" },
   { n: 5, title: "Пароль" },
@@ -237,13 +238,10 @@ export function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <div className="mark" aria-hidden="true">
-            <span className="mark-name">TUSKROBOTS</span>
-            <span className="mark-place">RUSSIA</span>
-          </div>
+          <img className="mark-icon" src={markIcon} width={48} height={48} alt="" />
           <div>
-            <div className="brand-product">Доступ для ТАСК</div>
-            <div className="brand-line">Удалённый доступ для сотрудника ТАСК</div>
+            <div className="brand-product">Tuskdesk</div>
+            <div className="brand-line">Доступ для ТАСК · TuskRobots</div>
           </div>
         </div>
       </header>
@@ -274,12 +272,12 @@ export function App() {
             <div className="stack">
               <article className="card">
                 <p>
-                  RustDesk, служба и подключение к серверу ставятся сами. Адрес, ключ и белый список
+                  Tuskdesk, служба и подключение к серверу ТАСК ставятся сами. Адрес, ключ и белый список
                   вводить не нужно.
                 </p>
                 <p className="note note-warn">Windows запросит права администратора.</p>
                 <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching}>
-                  Установить
+                  Установить Tuskdesk
                 </button>
               </article>
             </div>

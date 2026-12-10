@@ -16,10 +16,9 @@
 2. Пустой `RENDEZVOUS_SERVERS` — нет отката на публичный `rs-ny.rustdesk.com`.
 3. `tuskdesk-lock.json` рядом с EXE → `OVERWRITE_SETTINGS` (server / relay / key); штатный UI их не меняет.
 4. Auto-update выключен: `APP_NAME != RustDesk` → `is_custom_client()`; плюс `enable-check-update=N` в lock.
-5. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК.
+5. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК (баннер navy).
 6. `DisplayVersion` / winres ProductVersion = `0.2.0`.
-
-Иконки/тема **не** в этом PR.
+7. Visual polish: иконки из `brand/` → `res/` + `flutter/assets/icon.svg`; тема Flutter `MyTheme` navy `#033988`.
 
 ## Сборка Windows
 

@@ -3,9 +3,9 @@
   --ink: #0f1a2a;
   --secondary: #2c3a4d;
   --hint: #5b6b7c;
-  --navy: #0b1f3a;
-  --navy-hover: #14325a;
-  --line: rgba(15, 26, 42, 0.12);
+  --navy: #033988;
+  --navy-hover: #0a4ba8;
+  --line: rgba(3, 57, 136, 0.14);
   --ok: #157a3c;
   --ok-bg: #e3f6ea;
   --warn: #b45309;
@@ -31,7 +31,7 @@ body,
 body {
   min-width: 320px;
   background:
-    radial-gradient(880px 240px at 18% -80px, rgba(20, 50, 90, 0.09), transparent 68%),
+    radial-gradient(880px 240px at 18% -80px, rgba(3, 57, 136, 0.12), transparent 68%),
     linear-gradient(180deg, #f4f6f9 0%, #f7f8fa 100%);
   color: var(--ink);
   font-size: 16.5px;
@@ -56,7 +56,7 @@ input {
 
 .topbar {
   background: #fff;
-  border-bottom: 1px solid rgba(15, 26, 42, 0.08);
+  border-bottom: 1px solid rgba(3, 57, 136, 0.1);
   padding: 16px 28px;
 }
 
@@ -67,21 +67,15 @@ input {
   min-width: 0;
 }
 
-.mark {
+.mark-icon {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--navy);
-  color: #fff;
-  border-radius: 4px;
-  padding: 9px 12px 8px;
-  line-height: 1;
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  display: block;
+  box-shadow: 0 6px 16px rgba(3, 57, 136, 0.18);
 }
 
-.mark-name,
-.mark-place,
 .brand-product,
 h1,
 h2,
@@ -89,27 +83,12 @@ h2,
   font-family: Manrope, "Segoe UI", sans-serif;
 }
 
-.mark-name {
-  font-weight: 700;
-  font-size: 13px;
-  letter-spacing: 0.16em;
-  padding-left: 0.16em;
-}
-
-.mark-place {
-  margin-top: 5px;
-  font-weight: 600;
-  font-size: 8px;
-  letter-spacing: 0.34em;
-  padding-left: 0.34em;
-  opacity: 0.8;
-}
-
 .brand-product {
   font-weight: 700;
-  font-size: 18px;
-  letter-spacing: -0.015em;
+  font-size: 20px;
+  letter-spacing: -0.02em;
   line-height: 1.15;
+  color: var(--navy);
 }
 
 .brand-line {
