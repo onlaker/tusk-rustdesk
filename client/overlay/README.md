@@ -38,7 +38,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskd
 
 Результат: `client\vendor\tuskdesk-0.2.0-x86_64.exe`.
 
-Нужны toolchain RustDesk (Flutter, Rust, vcpkg, VS). Затем:
+Нужны toolchain RustDesk (Flutter, Rust, vcpkg, **MSVC**).  
+Перед `build.py` скрипт грузит `vcvars64`/`VsDevCmd` и проверяет, что первый `link` — MSVC, не `Git\usr\bin\link` (иначе `link: extra operand`).
+
+Ручная проверка:
+```powershell
+where link
+# OK:  ...\VC\Tools\MSVC\...\Hostx64\x64\link.exe
+# BAD: ...\Git\usr\bin\link.exe
+```
+Если BAD — откройте **x64 Native Tools Command Prompt for VS** (или Developer PowerShell for VS) и запускайте `Build-Tuskdesk.ps1` оттуда.
+
+Затем:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `

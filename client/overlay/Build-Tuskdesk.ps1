@@ -46,6 +46,107 @@ function Get-DefaultBuildRoot([string]$UpstreamTag) {
     return (Join-Path $drive ('tuskdesk-build\rustdesk-' + $UpstreamTag))
 }
 
+function Find-VsInstallPath {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) { return $null }
+    $install = & $vswhere -latest -products * `
+        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+        -property installationPath 2>$null
+    if ($install) { return ([string]$install).Trim() }
+    return $null
+}
+
+function Find-MsvcLink {
+    $install = Find-VsInstallPath
+    if (-not $install) { return $null }
+    $link = Get-ChildItem -Path (Join-Path $install 'VC\Tools\MSVC') -Filter link.exe -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -match '\\Hostx64\\x64\\link\.exe$' } |
+        Select-Object -First 1
+    if ($link) { return $link.FullName }
+    return $null
+}
+
+function Test-IsMsvcLink([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $norm = $Path.Replace('/', '\')
+    if ($norm -match '(?i)\\Git\\(usr|mingw64)\\bin\\link\.exe$') { return $false }
+    if ($norm -match '(?i)\\VC\\Tools\\MSVC\\.+\\Hostx64\\x64\\link\.exe$') { return $true }
+    if ($norm -match '(?i)\\VC\\bin\\') { return $true }
+    return $false
+}
+
+function Get-FirstLinkOnPath {
+    $cmd = Get-Command link.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.Source) { return [string]$cmd.Source }
+    $where = & where.exe link 2>$null
+    if ($where) {
+        $first = @($where | Where-Object { $_ -and $_.Trim() }) | Select-Object -First 1
+        if ($first) { return [string]$first }
+    }
+    return $null
+}
+
+function Import-VsDevEnvironment {
+    $install = Find-VsInstallPath
+    if (-not $install) { return $false }
+    $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+    $batchCmd = $null
+    if (Test-Path -LiteralPath $vcvars) {
+        $batchCmd = '"' + $vcvars + '" && set'
+    } else {
+        $vsDev = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+        if (-not (Test-Path -LiteralPath $vsDev)) { return $false }
+        $batchCmd = '"' + $vsDev + '" -arch=amd64 -host_arch=amd64 && set'
+    }
+    $lines = & cmd.exe /c $batchCmd 2>$null
+    if (-not $lines) { return $false }
+    foreach ($line in $lines) {
+        if ($line -match '^([^=]+)=(.*)$') {
+            Set-Item -Path ('Env:' + $Matches[1]) -Value $Matches[2]
+        }
+    }
+    return $true
+}
+
+function Assert-MsvcLinkerReady {
+    $imported = Import-VsDevEnvironment
+    $msvcLink = Find-MsvcLink
+    if ($msvcLink) {
+        $env:Path = (Split-Path -Parent $msvcLink) + ';' + $env:Path
+    }
+
+    $first = Get-FirstLinkOnPath
+    if (Test-IsMsvcLink $first) {
+        Write-Host ('Using MSVC linker: {0}' -f $first)
+        if ($imported) { Write-Host 'VS x64 environment loaded (vcvars64/VsDevCmd).' }
+        return
+    }
+
+    $hint = @'
+Wrong or missing Microsoft linker (link.exe).
+
+"link: extra operand" usually means PATH hits Git\usr\bin\link (GNU),
+not MSVC link.exe from Visual Studio Build Tools.
+
+Immediate check:
+  where link
+  # first line must be ...\VC\Tools\MSVC\...\Hostx64\x64\link.exe
+  # NOT ...\Git\usr\bin\link.exe
+
+Fix:
+1. Install Visual Studio Build Tools with "Desktop development with C++"
+2. Open "x64 Native Tools Command Prompt for VS" (or "Developer PowerShell for VS")
+3. Re-run Build-Tuskdesk.ps1 from that prompt so vcvars is already loaded
+'@
+    if ($first) {
+        throw ("First link.exe on PATH is not MSVC:`n  {0}`n`n{1}" -f $first, $hint)
+    }
+    if (-not $msvcLink) {
+        throw ("MSVC link.exe not found via vswhere.`n`n{0}" -f $hint)
+    }
+    throw ("MSVC link exists at {0} but is not first on PATH.`n`n{1}" -f $msvcLink, $hint)
+}
+
 if (-not (Test-Path -LiteralPath $PinFile)) { throw "Missing $PinFile" }
 if (-not (Test-Path -LiteralPath $Apply)) { throw "Missing $Apply" }
 $pin = Get-PinMap $PinFile
@@ -116,6 +217,9 @@ if ($SkipBuild) {
     Write-Output $repo
     return
 }
+
+# Prefer MSVC link over Git\usr\bin\link (GNU) before cargo/flutter build.
+Assert-MsvcLinkerReady
 
 Push-Location $repo
 try {
