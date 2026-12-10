@@ -1,10 +1,10 @@
-# RustDesk на VPS Support Hub
+# Tuskdesk / RustDesk на VPS Support Hub
 
 Отдельный Compose-стек: `hbbs` (сведение клиентов) и `hbbr` (relay). Своя сеть `rustdesk`, без общей сети с Hub. PostgreSQL остаётся на `127.0.0.1` самого сервера, из контейнера этот адрес недоступен.
 
 Образ зафиксирован: `rustdesk/rustdesk-server` **1.1.16**, linux/amd64.
 
-PlanetaHost подтвердил закрытый relay 7 декабря 2026. Порты TCP 21115, TCP 21116, UDP 21116 и TCP 21117 опубликованы на `0.0.0.0`. Веб-порты по-прежнему не публикуются.
+Клиент площадки: **Tuskdesk 0.2.0** — overlay-rebuild официального RustDesk **1.5.4** (pin в `client/overlay/upstream.pin`).
 
 ## Что уже выставлено
 
@@ -33,18 +33,46 @@ ss -lntu | grep -E '2111[5-7]'
 
 Должны слушаться `0.0.0.0:21115`, `0.0.0.0:21116` (tcp и udp) и `0.0.0.0:21117`. Портов 21118 и 21119 быть не должно. Hub на `127.0.0.1:3000` и PostgreSQL на `127.0.0.1:5432` этот стек не трогает.
 
-## Файл для клиента
+## Файл для клиента (Tuskdesk 0.2.0)
 
-Один файл `client\dist\Tusk-Support.exe`. Человек на площадке запускает его и видит окно из ветки `ui/installer`: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
+На площадку уходит `client\dist\Tuskdesk.exe` (дублируется как `Tusk-Support.exe` для совместимости) **и** рядом `client\dist\Tuskdesk-0.2.0-source.zip` (AGPL Corresponding Source).
 
-Сборка, когда есть публичный IP VPS, строка из `data/id_ed25519.pub` и ваш RustDesk ID:
+Человек на площадке запускает EXE и видит окно установщика: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
+
+Сборка на машине с Windows (есть публичный IP VPS, строка из `data/id_ed25519.pub`, ваш ID инженера):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 -ServerIp 203.0.113.10 -PublicKey "строка-из-id_ed25519.pub" -EngineerId "ваш-id"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp 203.0.113.10 -PublicKey "строка-из-id_ed25519.pub" -EngineerId "ваш-id"
 ```
 
-На чистом checkout `Tusk-Support-Setup.exe` в git нет (это артефакт). `New-TuskSupportClient.ps1` сам вызывает `client\ui\scripts\Build-TuskSupport.ps1`, если файла ещё нет в `client\dist\`. Для этого на машине сборки нужны Node.js 20+, Rust stable и MSVC linker (или user-space lld/xwin под `%LOCALAPPDATA%\tusk-build`). Окно можно собрать отдельно тем же `Build-TuskSupport.ps1`.
+`Build-Tuskdesk.ps1` клонирует pin, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe` (нужны Flutter/Rust/vcpkg/VS — как у upstream RustDesk).
 
-Те же три поля можно положить в `client\tusk-support.client.json` (образец рядом, файл с живыми значениями в git не кладётся). Повторный запуск обновляет сервер и белый список и заново записывает тот же пароль. Пароль хранится в `C:\ProgramData\TuskSupport`. Если этой записи нет, создаётся новый. Карточка на рабочем столе в запись пароля не читается. Окно с ID и паролем появляется только после того, как этот пароль записан в оба файла настроек RustDesk и служба его не затёрла.
+`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld).
 
-Если RustDesk ещё нет, он старше 1.5.4 или версию не прочитать, файл ставит 1.5.4 из себя и сохраняет прежний ID. Та же или более новая версия остаётся на месте. На площадке ничего не скачивается. Приватный ключ в файл не входит.
+Те же три поля можно положить в `client\tusk-support.client.json` (образец рядом). Пароль хранится в `C:\ProgramData\Tuskdesk`.
+
+### Поведение установщика
+
+| Состояние машины | Поведение |
+| --- | --- |
+| Чистая | Ставит Tuskdesk 0.2.0 |
+| Уже Tuskdesk той же версии | Не переустанавливает бинарник; обновляет сервер/белый список/пароль; сообщает, что версия актуальная |
+| Tuskdesk старше | Upgrade in place |
+| Tuskdesk новее | Стоп с сообщением |
+| Tuskdesk, версию не прочитать | Стоп |
+| Обычный RustDesk | Стоп: удалите RustDesk, затем повторите |
+
+Сервер и ключ зашиты в `tuskdesk-lock.json` и поднимаются в `OVERWRITE_SETTINGS` — смена через штатный UI недоступна. In-app auto-update выключен. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4`.
+
+На площадке ничего не скачивается. Приватный ключ в файл не входит. Visual polish (иконки/тема), code signing и свой update-канал — вне этого релиза.
+
+### Приёмка (кратко)
+
+1. Чистая Windows → установка → ID/пароль → подключение разрешённого инженера; чужой ID не проходит.
+2. Машина с обычным RustDesk → установщик останавливается с понятным сообщением.
+3. Повтор на уже установленном Tuskdesk 0.2.0 → без переустановки бинарника.
+4. Перезагрузка → п.1 снова.
+5. Сервер ТАСК недоступен → клиент не уходит на публичный RustDesk.
+6. Рядом с EXE есть `Tuskdesk-0.2.0-source.zip`.

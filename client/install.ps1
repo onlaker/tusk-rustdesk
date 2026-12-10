@@ -1,4 +1,4 @@
-﻿# Runs on the site PC from Tusk-Support.exe.
+﻿# Runs on the site PC from Tuskdesk.exe (offline IExpress wrapper).
 # Server, key, and engineer ID are filled in when that file is built.
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
@@ -6,16 +6,21 @@ $ErrorActionPreference = 'Stop'
 $ServerIp = '__SERVER_IP__'
 $PublicKey = '__PUBLIC_KEY__'
 $EngineerId = '__ENGINEER_ID__'
-$BundledVersion = [version]'1.5.4'
-$DataDir = 'C:\ProgramData\TuskSupport'
+$ProductName = 'Tuskdesk'
+$ProductVersion = [version]'0.2.0'
+$UpstreamVersion = [version]'1.5.4'
+$ServiceName = 'Tuskdesk'
+$DataDir = 'C:\ProgramData\Tuskdesk'
 $PasswordAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
+$LockFileName = 'tuskdesk-lock.json'
 
-$script:RustDeskExe = $null
+$script:ProductExe = $null
 $script:Form = $null
 $script:ResultBox = $null
 $script:OkButton = $null
 $script:Finished = $false
 $script:LogPath = $null
+$script:AlreadyCurrent = $false
 
 function Write-Log([string]$Message) {
     if (-not $script:LogPath) { return }
@@ -23,7 +28,11 @@ function Write-Log([string]$Message) {
     Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
 }
 
-$UiDir = Join-Path $env:LOCALAPPDATA 'TuskSupport'
+# Progress bridge path must match client/ui (Tauri) support_dir().
+$UiDirRoot = $env:LOCALAPPDATA
+if (-not $UiDirRoot) { $UiDirRoot = $env:TEMP }
+if (-not $UiDirRoot) { $UiDirRoot = [System.IO.Path]::GetTempPath() }
+$UiDir = Join-Path $UiDirRoot 'TuskSupport'
 $script:UiStage = 1
 
 function Write-UiFile([string]$Name, [string]$Json) {
@@ -92,38 +101,99 @@ function Set-Stage([int]$Index) {
     Pump-Ui
 }
 
-function Convert-RustDeskVersion([string]$Raw) {
+function Convert-ProductVersion([string]$Raw) {
     if ($Raw -match '^(\d+)\.(\d+)\.(\d+)') {
         return [version]('{0}.{1}.{2}' -f $Matches[1], $Matches[2], $Matches[3])
     }
     return $null
 }
 
-function Get-VersionDecision($Installed) {
-    if ($null -eq $Installed) { return 'install' }
-    if ($Installed -lt $BundledVersion) { return 'install' }
-    return 'keep'
-}
-
-function Get-ExeRustDeskVersion([string]$Path) {
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $null }
-    try {
-        $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
-        $raw = [string]$info.ProductVersion
-        if (-not $raw) { $raw = [string]$info.FileVersion }
-        return Convert-RustDeskVersion $raw
-    } catch {
-        return $null
+function Get-ExeProductInfo([string]$Path) {
+    $info = @{
+        Path = $Path
+        Exists = $false
+        ProductName = ''
+        Version = $null
+        RawVersion = ''
     }
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $info }
+    $info.Exists = $true
+    try {
+        $fvi = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+        $info.ProductName = ([string]$fvi.ProductName).Trim()
+        $raw = [string]$fvi.ProductVersion
+        if (-not $raw) { $raw = [string]$fvi.FileVersion }
+        $info.RawVersion = $raw
+        $info.Version = Convert-ProductVersion $raw
+    } catch {
+        return $info
+    }
+    return $info
 }
 
-function Resolve-RustDeskExe {
+function Resolve-ProductExe([string]$AppDirName, [string]$ExeName) {
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
         if (-not $root) { continue }
-        $candidate = Join-Path $root 'RustDesk\rustdesk.exe'
+        $candidate = Join-Path $root ($AppDirName + '\' + $ExeName)
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
-    return (Join-Path $env:ProgramFiles 'RustDesk\rustdesk.exe')
+    return (Join-Path $env:ProgramFiles ($AppDirName + '\' + $ExeName))
+}
+
+function Resolve-TuskdeskExe { return Resolve-ProductExe 'Tuskdesk' 'Tuskdesk.exe' }
+function Resolve-StockRustDeskExe { return Resolve-ProductExe 'RustDesk' 'rustdesk.exe' }
+
+function Get-UninstallProductName([string]$KeyName) {
+    $paths = @(
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$KeyName",
+        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$KeyName"
+    )
+    foreach ($path in $paths) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try {
+            $dn = (Get-ItemProperty -LiteralPath $path -ErrorAction Stop).DisplayName
+            if ($dn) { return ([string]$dn).Trim() }
+        } catch { }
+    }
+    return ''
+}
+
+function Get-InstalledProductKind {
+    # Distinguish Tuskdesk vs stock RustDesk by product id, not by "looks like an exe".
+    $tusk = Get-ExeProductInfo (Resolve-TuskdeskExe)
+    if ($tusk.Exists) {
+        $name = $tusk.ProductName
+        if (-not $name) { $name = Get-UninstallProductName 'Tuskdesk' }
+        if ($name -match '(?i)^Tuskdesk$') { return @{ Kind = 'tuskdesk'; Info = $tusk } }
+        if ($name -match '(?i)RustDesk') { return @{ Kind = 'rustdesk'; Info = $tusk } }
+        if ($name) { return @{ Kind = 'other'; Info = $tusk; Name = $name } }
+        return @{ Kind = 'tuskdesk-unknown'; Info = $tusk }
+    }
+    $stock = Get-ExeProductInfo (Resolve-StockRustDeskExe)
+    if ($stock.Exists) {
+        $name = $stock.ProductName
+        if (-not $name) { $name = Get-UninstallProductName 'RustDesk' }
+        if ($name -match '(?i)^Tuskdesk$') { return @{ Kind = 'tuskdesk'; Info = $stock } }
+        return @{ Kind = 'rustdesk'; Info = $stock }
+    }
+    $regTusk = Get-UninstallProductName 'Tuskdesk'
+    if ($regTusk -match '(?i)^Tuskdesk$') {
+        return @{ Kind = 'tuskdesk-missing-exe'; Info = $null }
+    }
+    $regStock = Get-UninstallProductName 'RustDesk'
+    if ($regStock -match '(?i)RustDesk') {
+        return @{ Kind = 'rustdesk'; Info = $null }
+    }
+    return @{ Kind = 'none'; Info = $null }
+}
+
+function Get-TuskdeskVersionDecision($Installed) {
+    # Returns: install | upgrade | same | newer | unreadable
+    if ($null -eq $Installed) { return 'unreadable' }
+    if ($Installed -eq $ProductVersion) { return 'same' }
+    if ($Installed -lt $ProductVersion) { return 'upgrade' }
+    if ($Installed -gt $ProductVersion) { return 'newer' }
+    return 'unreadable'
 }
 
 function Test-PasswordShape([string]$Value) {
@@ -218,12 +288,12 @@ function Wait-External([System.Diagnostics.Process]$Process, [string]$StatusText
 }
 
 function Invoke-Rd([string[]]$ArgList) {
-    if (-not $script:RustDeskExe -or -not (Test-Path -LiteralPath $script:RustDeskExe)) {
-        throw 'RustDesk не найден.'
+    if (-not $script:ProductExe -or -not (Test-Path -LiteralPath $script:ProductExe)) {
+        throw 'Tuskdesk не найден.'
     }
     $shown = @($ArgList)
     if ($shown.Count -ge 2 -and $shown[0] -eq '--password') { $shown[1] = '***' }
-    $out = (& $script:RustDeskExe @ArgList 2>&1 | Out-String).Trim()
+    $out = (& $script:ProductExe @ArgList 2>&1 | Out-String).Trim()
     $flat = ($out -replace '\s+', ' ')
     if ($flat.Length -gt 300) { $flat = $flat.Substring(0, 300) }
     Write-Log ('rd ' + ($shown -join ' ') + ' => ' + $flat)
@@ -258,25 +328,25 @@ function Get-RustDeskId {
 }
 
 function Ensure-Service {
-    Set-Status 'Запускается служба RustDesk.'
-    $proc = Start-Process -FilePath $script:RustDeskExe -ArgumentList '--install-service' -PassThru -WindowStyle Hidden
-    Wait-External $proc 'Запускается служба RustDesk.'
+    Set-Status ('Запускается служба ' + $ProductName + '.')
+    $proc = Start-Process -FilePath $script:ProductExe -ArgumentList '--install-service' -PassThru -WindowStyle Hidden
+    Wait-External $proc ('Запускается служба ' + $ProductName + '.')
     $deadline = (Get-Date).AddSeconds(60)
     do {
-        $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         if ($svc -and $svc.Status -eq 'Running') {
             Write-Log 'service-running'
             return
         }
-        if ($svc) { Start-Service -Name RustDesk -ErrorAction SilentlyContinue }
+        if ($svc) { Start-Service -Name $ServiceName -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
-    throw 'Служба RustDesk не запустилась.'
+    throw ('Служба ' + $ProductName + ' не запустилась.')
 }
 
 function Stop-RustDeskWindows {
-    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'rustdesk.exe'" -ErrorAction SilentlyContinue)
+    $procs = @(Get-CimInstance Win32_Process -Filter "Name = 'Tuskdesk.exe'" -ErrorAction SilentlyContinue)
     foreach ($proc in $procs) {
         $cmd = [string]$proc.CommandLine
         if (-not $cmd) { continue }
@@ -284,16 +354,16 @@ function Stop-RustDeskWindows {
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
         Write-Log ('closed-ui ' + $proc.ProcessId)
     }
-    $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Running') {
-        Start-Service -Name RustDesk -ErrorAction SilentlyContinue
+        Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
     }
 }
 
 function Stop-RustDeskCompletely {
-    $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
-    if ($svc) { Stop-Service -Name RustDesk -Force -ErrorAction SilentlyContinue }
-    Get-Process -Name rustdesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($svc) { Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue }
+    Get-Process -Name Tuskdesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
     Pump-Ui
 }
@@ -310,12 +380,27 @@ function Restore-InstallFolder([string]$OldDir, [string]$Aside) {
     }
 }
 
-function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
-    Set-Status 'Устанавливается RustDesk 1.5.4.'
+function Install-LockFile {
+    $src = Join-Path $PSScriptRoot $LockFileName
+    if (-not (Test-Path -LiteralPath $src)) {
+        throw ('Рядом со скриптом нет ' + $LockFileName)
+    }
+    $script:ProductExe = Resolve-TuskdeskExe
+    if (-not (Test-Path -LiteralPath $script:ProductExe)) {
+        throw 'После установки не найден Tuskdesk.exe — lock-файл некуда положить.'
+    }
+    $dst = Join-Path (Split-Path -Parent $script:ProductExe) $LockFileName
+    Copy-Item -LiteralPath $src -Destination $dst -Force
+    Unblock-File -LiteralPath $dst -ErrorAction SilentlyContinue
+    Write-Log ('lock-installed ' + $dst)
+}
+
+function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
+    Set-Status ('Устанавливается ' + $ProductName + ' ' + $ProductVersion + '.')
     $oldDir = $null
     $aside = $null
-    if ($script:RustDeskExe -and (Test-Path -LiteralPath $script:RustDeskExe)) {
-        $oldDir = Split-Path -Parent $script:RustDeskExe
+    if ($script:ProductExe -and (Test-Path -LiteralPath $script:ProductExe)) {
+        $oldDir = Split-Path -Parent $script:ProductExe
         $aside = $oldDir + '.tusk-prev'
         Stop-RustDeskCompletely
         if (Test-Path -LiteralPath $aside) { Remove-Item -LiteralPath $aside -Recurse -Force }
@@ -328,19 +413,19 @@ function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
         Remove-Item -LiteralPath $outLog -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $errLog -Force -ErrorAction SilentlyContinue
         $proc = Start-Process -FilePath $Setup -ArgumentList @('--silent-install', 'printer=0') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog
-        Wait-External $proc 'Устанавливается RustDesk 1.5.4.'
+        Wait-External $proc ('Устанавливается ' + $ProductName + ' ' + $ProductVersion + '.')
         Write-Log ('silent-install exit ' + $proc.ExitCode)
         $deadline = (Get-Date).AddSeconds(90)
         do {
-            $script:RustDeskExe = Resolve-RustDeskExe
-            $ver = Get-ExeRustDeskVersion $script:RustDeskExe
-            if ($ver -and $ver -ge $BundledVersion) { break }
+            $script:ProductExe = Resolve-TuskdeskExe
+            $info = Get-ExeProductInfo $script:ProductExe
+            if ($info.Exists -and $info.ProductName -match '(?i)^Tuskdesk$' -and $info.Version -and $info.Version -ge $ProductVersion) { break }
             Start-Sleep -Seconds 1
             Pump-Ui
         } while ((Get-Date) -lt $deadline)
-        $script:RustDeskExe = Resolve-RustDeskExe
-        $ver = Get-ExeRustDeskVersion $script:RustDeskExe
-        if (-not $ver -or $ver -lt $BundledVersion) {
+        $script:ProductExe = Resolve-TuskdeskExe
+        $info = Get-ExeProductInfo $script:ProductExe
+        if (-not $info.Exists -or $info.ProductName -notmatch '(?i)^Tuskdesk$' -or -not $info.Version -or $info.Version -lt $ProductVersion) {
             $detail = ''
             foreach ($path in @($outLog, $errLog)) {
                 if (-not (Test-Path -LiteralPath $path)) { continue }
@@ -349,11 +434,12 @@ function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
                 if ($text) { $detail = $text }
             }
             if ($detail -match 'MSI') {
-                throw 'Стоит установка RustDesk через MSI. Этот файл ставит обычный RustDesk и не заменяет MSI.'
+                throw 'Обнаружена MSI-установка. Этот файл ставит Tuskdesk из EXE и не заменяет MSI.'
             }
-            if ($detail) { throw "RustDesk 1.5.4 не установился. $detail" }
-            throw 'RustDesk 1.5.4 не установился.'
+            if ($detail) { throw ("Tuskdesk {0} не установился. {1}" -f $ProductVersion, $detail) }
+            throw ("Tuskdesk {0} не установился." -f $ProductVersion)
         }
+        $ver = $info.Version
     } catch {
         Restore-InstallFolder $oldDir $aside
         throw
@@ -361,6 +447,7 @@ function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
     if ($aside -and (Test-Path -LiteralPath $aside)) {
         Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
     }
+    Install-LockFile
     Write-Log ('installed ' + $ver)
     Ensure-Service
     if (-not $IdBefore) { return }
@@ -379,13 +466,13 @@ function Install-BundledRustDesk([string]$Setup, [string]$IdBefore) {
 function Wait-ServiceRunning {
     $deadline = (Get-Date).AddSeconds(40)
     do {
-        $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         if ($svc -and $svc.Status -eq 'Running') { return }
-        if ($svc) { Start-Service -Name RustDesk -ErrorAction SilentlyContinue }
+        if ($svc) { Start-Service -Name $ServiceName -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
-    throw 'Служба RustDesk не запустилась.'
+    throw ('Служба ' + $ProductName + ' не запустилась.')
 }
 
 function Read-TomlPassword([string]$Path) {
@@ -399,7 +486,7 @@ function Read-TomlPassword([string]$Path) {
 }
 
 function Write-TomlPassword([string]$Path, [string]$Value) {
-    if (-not (Test-Path -LiteralPath $Path)) { throw 'Файл настроек RustDesk не найден.' }
+    if (-not (Test-Path -LiteralPath $Path)) { throw 'Файл настроек Tuskdesk не найден.' }
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($line) }
     $found = $false
@@ -414,24 +501,24 @@ function Write-TomlPassword([string]$Path, [string]$Value) {
             break
         }
     }
-    if (-not $found) { throw 'В настройках RustDesk нет поля пароля.' }
+    if (-not $found) { throw 'В настройках Tuskdesk нет поля пароля.' }
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllLines($Path, $lines.ToArray(), $utf8)
 }
 
 function Publish-PasswordToService([string]$Password) {
-    # RustDesk 1.5.4 accepts the incoming password from the plain value in these
+    # Upstream 1.5.4 accepts the incoming password from the plain value in these
     # two files. --password stores a blob the running service does not accept.
     $paths = @(
-        (Join-Path $env:APPDATA 'RustDesk\config\RustDesk.toml'),
-        'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml'
+        (Join-Path $env:APPDATA 'Tuskdesk\config\Tuskdesk.toml'),
+        'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml'
     )
     foreach ($path in $paths) {
-        if ($null -eq (Read-TomlPassword $path)) { throw 'В настройках RustDesk нет поля пароля.' }
+        if ($null -eq (Read-TomlPassword $path)) { throw 'В настройках Tuskdesk нет поля пароля.' }
     }
     Stop-RustDeskCompletely
     foreach ($path in $paths) { Write-TomlPassword $path $Password }
-    Start-Service -Name RustDesk
+    Start-Service -Name $ServiceName
     Wait-ServiceRunning
     $deadline = (Get-Date).AddSeconds(8)
     do {
@@ -479,19 +566,48 @@ function Invoke-Install {
     Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     Write-Log 'start'
     Write-UiStage 1 'rights' 'Права администратора'
-    $setup = Join-Path $PSScriptRoot 'rustdesk-setup.exe'
-    if (-not (Test-Path -LiteralPath $setup)) { throw 'Рядом со скриптом нет установщика RustDesk.' }
+    $setup = Join-Path $PSScriptRoot 'tuskdesk-setup.exe'
+    if (-not (Test-Path -LiteralPath $setup)) { throw 'Рядом со скриптом нет установщика Tuskdesk.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $LockFileName))) {
+        throw ('Рядом со скриптом нет ' + $LockFileName)
+    }
 
-    Write-UiStage 2 'install' 'Установка RustDesk'
-    Set-Status 'Проверяется установленный RustDesk.'
-    $script:RustDeskExe = Resolve-RustDeskExe
-    $installed = Get-ExeRustDeskVersion $script:RustDeskExe
-    $decision = Get-VersionDecision $installed
+    Write-UiStage 2 'install' 'Установка Tuskdesk'
+    Set-Status 'Проверяется установленный продукт.'
+    $detected = Get-InstalledProductKind
+    Write-Log ('product-kind ' + $detected.Kind)
+
+    if ($detected.Kind -eq 'rustdesk') {
+        throw 'На этом компьютере установлен обычный RustDesk. Удалите его, затем снова запустите установщик Tuskdesk. Совместная установка пока не поддерживается.'
+    }
+    if ($detected.Kind -eq 'other') {
+        throw ('Найден неожиданный продукт в каталоге Tuskdesk: ' + $detected.Name)
+    }
+    if ($detected.Kind -eq 'tuskdesk-missing-exe') {
+        throw 'В реестре есть Tuskdesk, но файл программы не найден. Удалите остатки установки и запустите установщик снова.'
+    }
+
+    $decision = 'install'
+    $installed = $null
+    if ($detected.Kind -eq 'tuskdesk' -or $detected.Kind -eq 'tuskdesk-unknown') {
+        $script:ProductExe = if ($detected.Info) { $detected.Info.Path } else { Resolve-TuskdeskExe }
+        $installed = if ($detected.Info) { $detected.Info.Version } else { $null }
+        if ($detected.Kind -eq 'tuskdesk-unknown' -or $null -eq $installed) {
+            throw 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
+        }
+        $decision = Get-TuskdeskVersionDecision $installed
+        if ($decision -eq 'newer') {
+            throw ("Уже установлен Tuskdesk {0}, а в пакете {1}. Откат на более старую версию этим файлом не делается." -f $installed, $ProductVersion)
+        }
+        if ($decision -eq 'unreadable') {
+            throw 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
+        }
+    }
     Write-Log ('version-decision ' + $decision + ' ' + $installed)
 
     $idBefore = Read-Record 'rustdesk-id.txt'
     if ($idBefore -notmatch '^[0-9A-Za-z]{6,32}$') { $idBefore = '' }
-    if ((Test-Path -LiteralPath $script:RustDeskExe) -and -not $idBefore) {
+    if ($script:ProductExe -and (Test-Path -LiteralPath $script:ProductExe) -and -not $idBefore) {
         try {
             Ensure-Service
             $idBefore = Get-RustDeskId
@@ -502,11 +618,18 @@ function Invoke-Install {
     }
     if ($idBefore) { Write-Record 'rustdesk-id.txt' $idBefore }
 
-    if ($decision -eq 'install') {
-        Install-BundledRustDesk $setup $idBefore
+    $didBinaryInstall = $false
+    if ($decision -eq 'install' -or $decision -eq 'upgrade') {
+        Install-BundledTuskdesk $setup $idBefore
+        $didBinaryInstall = $true
+    } elseif ($decision -eq 'same') {
+        $script:AlreadyCurrent = $true
+        Set-Status ('Уже стоит Tuskdesk ' + $installed + ' — актуальная версия. Файлы программы не переустанавливаем.')
+        Install-LockFile
     } else {
-        Set-Status ('Уже стоит RustDesk ' + $installed + '. Файлы программы не меняем.')
+        throw ('Неожиданное решение по версии: ' + $decision)
     }
+
     Write-UiStage 3 'service' 'Служба'
     Ensure-Service
 
@@ -524,7 +647,7 @@ function Invoke-Install {
     Set-Status 'Запрашивается ID.'
     $id = Get-RustDeskId
     if ($id -notmatch '^[0-9A-Za-z]{6,32}$') { throw 'ID не получен.' }
-    if ($idBefore -and $decision -eq 'install' -and $id -ne $idBefore) {
+    if ($idBefore -and $didBinaryInstall -and $id -ne $idBefore) {
         throw 'После обновления ID изменился, вернуть прежний не удалось.'
     }
     Write-Record 'rustdesk-id.txt' $id
@@ -534,17 +657,28 @@ function Invoke-Install {
     $password = Get-SavedPassword
     Publish-PasswordToService $password
     Stop-RustDeskWindows
-    $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
-    if (-not $svc -or $svc.Status -ne 'Running') { throw 'Служба RustDesk не запустилась.' }
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') { throw ('Служба ' + $ProductName + ' не запустилась.') }
 
-    $text = @"
-Удалённый доступ для ТАСК включён.
+    if ($script:AlreadyCurrent) {
+        $text = @"
+Tuskdesk $installed уже установлен — это актуальная версия.
+
+ID: $id
+Пароль: $password
+
+Сервер и белый список обновлены. Переустанавливать программу не пришлось.
+"@
+    } else {
+        $text = @"
+Удалённый доступ для ТАСК включён (Tuskdesk $ProductVersion).
 
 ID: $id
 Пароль: $password
 
 Отправьте эти данные нам. Другие настройки не нужны.
 "@
+    }
     $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Доступ для ТАСК.txt'
     $utf8bom = New-Object System.Text.UTF8Encoding $true
     [System.IO.File]::WriteAllText($desktop, $text.Trim() + "`r`n", $utf8bom)
@@ -630,7 +764,7 @@ function Show-Installer {
     $steps.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
     $script:StageFont = New-Object System.Drawing.Font 'Segoe UI', 11
     $script:StageFontBold = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]11, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
-    $names = @('Права администратора', 'Версия RustDesk', 'Служба', 'Сервер и белый список', 'Пароль', 'Готово')
+    $names = @('Права администратора', 'Установка Tuskdesk', 'Служба', 'Сервер и белый список', 'Пароль', 'Готово')
     $script:StageLabels = @()
     $script:StageMarks = @()
     for ($i = 0; $i -lt $names.Count; $i++) {
@@ -709,17 +843,24 @@ function Show-Installer {
 }
 
 function Invoke-Elevate {
-    $runDir = 'C:\Users\Public\TuskSupport\run'
+    $runDir = 'C:\Users\Public\Tuskdesk\run'
     New-Item -ItemType Directory -Force -Path $runDir | Out-Null
-    $setupSrc = Join-Path $PSScriptRoot 'rustdesk-setup.exe'
+    $setupSrc = Join-Path $PSScriptRoot 'tuskdesk-setup.exe'
+    $lockSrc = Join-Path $PSScriptRoot $LockFileName
     if (-not (Test-Path -LiteralPath $setupSrc)) {
         Show-Note 'Не найден установщик рядом со скриптом.'
         exit 1
     }
+    if (-not (Test-Path -LiteralPath $lockSrc)) {
+        Show-Note ('Не найден ' + $LockFileName + ' рядом со скриптом.')
+        exit 1
+    }
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $runDir 'install.ps1') -Force
-    Copy-Item -LiteralPath $setupSrc -Destination (Join-Path $runDir 'rustdesk-setup.exe') -Force
+    Copy-Item -LiteralPath $setupSrc -Destination (Join-Path $runDir 'tuskdesk-setup.exe') -Force
+    Copy-Item -LiteralPath $lockSrc -Destination (Join-Path $runDir $LockFileName) -Force
     Unblock-File -LiteralPath (Join-Path $runDir 'install.ps1') -ErrorAction SilentlyContinue
-    Unblock-File -LiteralPath (Join-Path $runDir 'rustdesk-setup.exe') -ErrorAction SilentlyContinue
+    Unblock-File -LiteralPath (Join-Path $runDir 'tuskdesk-setup.exe') -ErrorAction SilentlyContinue
+    Unblock-File -LiteralPath (Join-Path $runDir $LockFileName) -ErrorAction SilentlyContinue
     $arg = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + (Join-Path $runDir 'install.ps1') + '"'
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $arg -Verb RunAs -WindowStyle Hidden | Out-Null
@@ -738,13 +879,16 @@ function Invoke-SelfTest {
         }
     }
     $script:SelfTestFailed = $false
-    Assert-Equal 'parse-build' (Convert-RustDeskVersion '1.5.4+72') ([version]'1.5.4')
-    Assert-Equal 'parse-plain' (Convert-RustDeskVersion '1.5.3') ([version]'1.5.3')
-    Assert-Equal 'parse-garbage' (Convert-RustDeskVersion 'nope') $null
-    Assert-Equal 'missing' (Get-VersionDecision $null) 'install'
-    Assert-Equal 'older' (Get-VersionDecision ([version]'1.5.3')) 'install'
-    Assert-Equal 'same' (Get-VersionDecision ([version]'1.5.4')) 'keep'
-    Assert-Equal 'newer' (Get-VersionDecision ([version]'1.6.0')) 'keep'
+    Assert-equal 'parse-build' (Convert-ProductVersion '0.2.0+1') ([version]'0.2.0')
+    Assert-equal 'parse-plain' (Convert-ProductVersion '0.1.0') ([version]'0.1.0')
+    Assert-equal 'parse-upstream' (Convert-ProductVersion '1.5.4+72') ([version]'1.5.4')
+    Assert-equal 'parse-garbage' (Convert-ProductVersion 'nope') $null
+    Assert-equal 'ver-unreadable' (Get-TuskdeskVersionDecision $null) 'unreadable'
+    Assert-equal 'ver-older' (Get-TuskdeskVersionDecision ([version]'0.1.0')) 'upgrade'
+    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.2.0')) 'same'
+    Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'newer'
+    Assert-equal 'product-const' $ProductName 'Tuskdesk'
+    Assert-equal 'upstream-const' $UpstreamVersion ([version]'1.5.4')
     Assert-Equal 'done' (Test-Done "Done!") $true
     Assert-Equal 'done-noise' (Test-Done "warning`r`nDone!") $true
     Assert-Equal 'not-done' (Test-Done 'Installation and administrative privileges required!') $false
@@ -762,7 +906,9 @@ function Invoke-SelfTest {
         Write-Host 'FAIL password-variety'
         $script:SelfTestFailed = $true
     }
-    $toml = Join-Path $env:TEMP ('tusk-pw-' + [guid]::NewGuid().ToString('n') + '.toml')
+    $tmpRoot = $env:TEMP
+    if (-not $tmpRoot) { $tmpRoot = [System.IO.Path]::GetTempPath() }
+    $toml = Join-Path $tmpRoot ('tusk-pw-' + [guid]::NewGuid().ToString('n') + '.toml')
     try {
         [System.IO.File]::WriteAllText($toml, "password = 'old'`r`nsalt = 'abc'`r`n")
         Write-TomlPassword $toml 'NewPass1234567890'

@@ -1,22 +1,39 @@
-﻿# Builds one Windows file a site can double-click.
-# The file installs or updates RustDesk to 1.5.4, points it at this VPS,
-# sets the engineer whitelist and a permanent password, then shows the ID and password.
+﻿# Builds one Windows file a site can double-click (Tuskdesk 0.2.0 overlay client).
+# Packages: branded Tuskdesk setup EXE + lock file + install.ps1 into the offline
+# IExpress/Tauri wrapper. Also writes the AGPL source archive next to the EXE.
 #Requires -Version 5.1
 param(
     [string]$ServerIp,
     [string]$PublicKey,
-    [string]$EngineerId
+    [string]$EngineerId,
+    [switch]$SkipAgplArchive
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ConfigFile = Join-Path $Root 'tusk-support.client.json'
+$PinFile = Join-Path $Root 'overlay\upstream.pin'
 if (Test-Path -LiteralPath $ConfigFile) {
     $cfg = Get-Content -LiteralPath $ConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
     if (-not $ServerIp) { $ServerIp = [string]$cfg.serverIp }
     if (-not $PublicKey) { $PublicKey = [string]$cfg.publicKey }
     if (-not $EngineerId) { $EngineerId = [string]$cfg.engineerId }
 }
+
+function Get-PinMap([string]$Path) {
+    $map = @{}
+    Get-Content -LiteralPath $Path | ForEach-Object {
+        $line = $_.Trim()
+        if (-not $line -or $line.StartsWith('#')) { return }
+        $i = $line.IndexOf('=')
+        if ($i -lt 1) { return }
+        $map[$line.Substring(0, $i).Trim()] = $line.Substring($i + 1).Trim()
+    }
+    return $map
+}
+
+if (-not (Test-Path -LiteralPath $PinFile)) { throw "Нет $PinFile — сначала нужен pin upstream." }
+$pin = Get-PinMap $PinFile
 
 $ServerIp = ([string]$ServerIp).Trim()
 $PublicKey = ([string]$PublicKey).Trim()
@@ -46,17 +63,17 @@ if (-not (Test-Path -LiteralPath $templatePath)) { throw "Нет $templatePath" 
 if ($LASTEXITCODE -ne 0) { throw 'Проверка install.ps1 не прошла.' }
 
 $VendorDir = Join-Path $Root 'vendor'
-$Vendor = Join-Path $VendorDir 'rustdesk-1.5.4-x86_64.exe'
-$ExpectedHash = '9661A978CF138453DFFFD6DB3140FD5A8775A66C98BC676D247DB576388673E0'
+$Vendor = Join-Path $VendorDir ('tuskdesk-{0}-x86_64.exe' -f $pin.product_version)
 New-Item -ItemType Directory -Force -Path $VendorDir | Out-Null
 if (-not (Test-Path -LiteralPath $Vendor)) {
-    $url = 'https://github.com/rustdesk/rustdesk/releases/download/1.5.4/rustdesk-1.5.4-x86_64.exe'
-    & curl.exe -fL --retry 3 -o $Vendor $url
-    if ($LASTEXITCODE -ne 0) { throw "Не удалось скачать $url" }
+    $build = Join-Path $Root 'overlay\Build-Tuskdesk.ps1'
+    if (-not (Test-Path -LiteralPath $build)) { throw "Нет $build и нет готового $Vendor" }
+    Write-Host "Нет $Vendor — собираю overlay (Flutter/Rust/VS). Это долго."
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $build
+    if ($LASTEXITCODE -ne 0) { throw "Build-Tuskdesk.ps1 не прошёл (код $LASTEXITCODE)" }
 }
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Vendor).Hash
-if ($hash -ne $ExpectedHash) {
-    throw "Контрольная сумма установщика не совпала с релизом 1.5.4: $hash"
+if (-not (Test-Path -LiteralPath $Vendor)) {
+    throw "После сборки нет $Vendor. Соберите вручную: powershell -File .\client\overlay\Build-Tuskdesk.ps1"
 }
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
@@ -69,17 +86,25 @@ foreach ($banned in @('debug-24e71b', 'password-recovered', 'Get-Content -Litera
     if ($install.Contains($banned)) { throw "В установщике осталось лишнее: $banned" }
 }
 if (-not $install.Contains("Пароль: `$password")) { throw 'В установщике нет текста с паролем.' }
+if ($install -notlike "*`$ProductName = 'Tuskdesk'*") {
+    throw 'В установщике нет ProductName Tuskdesk.'
+}
 
-$stage = 'C:\TuskSupportBuild\worker'
-$sedPath = 'C:\TuskSupportBuild\worker.sed'
-$worker = 'C:\TuskSupportBuild\Tusk-Support-Worker.exe'
-if (Test-Path -LiteralPath 'C:\TuskSupportBuild') {
-    Remove-Item -LiteralPath 'C:\TuskSupportBuild' -Recurse -Force
+$lockObj = @{ server = $ServerIp; key = $PublicKey }
+$lockJson = ($lockObj | ConvertTo-Json -Compress)
+
+$stage = 'C:\TuskdeskBuild\worker'
+$sedPath = 'C:\TuskdeskBuild\worker.sed'
+# Sibling name expected by client/ui (find_installer).
+$worker = 'C:\TuskdeskBuild\Tusk-Support.exe'
+if (Test-Path -LiteralPath 'C:\TuskdeskBuild') {
+    Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
-Copy-Item -LiteralPath $Vendor -Destination (Join-Path $stage 'rustdesk-setup.exe')
+Copy-Item -LiteralPath $Vendor -Destination (Join-Path $stage 'tuskdesk-setup.exe')
 $utf8bom = New-Object System.Text.UTF8Encoding $true
 [System.IO.File]::WriteAllText((Join-Path $stage 'install.ps1'), $install, $utf8bom)
+[System.IO.File]::WriteAllText((Join-Path $stage 'tuskdesk-lock.json'), $lockJson, $utf8)
 $vbs = @"
 Set shell = CreateObject("Wscript.Shell")
 folder = Left(WScript.ScriptFullName, InStrRev(WScript.ScriptFullName, "\"))
@@ -134,7 +159,7 @@ function Publish-IExpress([string]$StageDir, [string]$SedFile, [string]$Target, 
         'DisplayLicense=',
         'FinishMessage=',
         "TargetName=$Target",
-        'FriendlyName=Tusk Support',
+        'FriendlyName=Tuskdesk',
         "AppLaunched=$Launch",
         'PostInstallCmd=<None>',
         'AdminQuietInstCmd=',
@@ -156,27 +181,36 @@ function Publish-IExpress([string]$StageDir, [string]$SedFile, [string]$Target, 
     & $iexpress /N /Q $SedFile | Out-Null
 }
 
-Publish-IExpress $stage $sedPath $worker 'wscript.exe //B //Nologo launch.vbs' '0' @('launch.vbs', 'install.ps1', 'rustdesk-setup.exe')
+Publish-IExpress $stage $sedPath $worker 'wscript.exe //B //Nologo launch.vbs' '0' @('launch.vbs', 'install.ps1', 'tuskdesk-setup.exe', 'tuskdesk-lock.json')
 $workerItem = Get-Item -LiteralPath $worker -ErrorAction SilentlyContinue
-if (-not $workerItem -or $workerItem.Length -lt 20MB) {
+if (-not $workerItem -or $workerItem.Length -lt 5MB) {
     throw "IExpress не собрал $worker"
 }
 
-$outerStage = 'C:\TuskSupportBuild\outer'
-$outerSed = 'C:\TuskSupportBuild\outer.sed'
-$packed = 'C:\TuskSupportBuild\Tusk-Support.exe'
+$outerStage = 'C:\TuskdeskBuild\outer'
+$outerSed = 'C:\TuskdeskBuild\outer.sed'
+$packed = 'C:\TuskdeskBuild\Tuskdesk.exe'
 New-Item -ItemType Directory -Force -Path $outerStage | Out-Null
 Copy-Item -LiteralPath $uiExe -Destination (Join-Path $outerStage 'Tusk-Support-Setup.exe') -Force
 Copy-Item -LiteralPath $worker -Destination (Join-Path $outerStage 'Tusk-Support.exe') -Force
 Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe')
 $built = Get-Item -LiteralPath $packed -ErrorAction SilentlyContinue
-if (-not $built -or $built.Length -lt 24MB) {
+if (-not $built -or $built.Length -lt 8MB) {
     throw "IExpress не собрал окно и установщик в $packed"
 }
 
 $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$out = Join-Path $dist 'Tusk-Support.exe'
+$out = Join-Path $dist 'Tuskdesk.exe'
 Copy-Item -LiteralPath $packed -Destination $out -Force
-Remove-Item -LiteralPath 'C:\TuskSupportBuild' -Recurse -Force
+# Keep legacy filename for existing runbooks during the 0.2.0 cutover.
+Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
+Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force
+
+if (-not $SkipAgplArchive) {
+    $agpl = Join-Path $Root 'scripts\New-AgplArchive.ps1'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $agpl -OutDir $dist
+    if ($LASTEXITCODE -ne 0) { throw "New-AgplArchive.ps1 не прошёл (код $LASTEXITCODE)" }
+}
+
 Write-Output $out
