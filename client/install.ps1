@@ -387,7 +387,7 @@ function Install-LockFile {
     }
     $script:ProductExe = Resolve-TuskdeskExe
     if (-not (Test-Path -LiteralPath $script:ProductExe)) {
-        throw 'После установки не найден Tuskdesk.exe — lock-файл некуда положить.'
+        throw 'После установки не найден Tuskdesk.exe - lock-файл некуда положить.'
     }
     $dst = Join-Path (Split-Path -Parent $script:ProductExe) $LockFileName
     Copy-Item -LiteralPath $src -Destination $dst -Force
@@ -624,7 +624,7 @@ function Invoke-Install {
         $didBinaryInstall = $true
     } elseif ($decision -eq 'same') {
         $script:AlreadyCurrent = $true
-        Set-Status ('Уже стоит Tuskdesk ' + $installed + ' — актуальная версия. Файлы программы не переустанавливаем.')
+        Set-Status ('Уже стоит Tuskdesk ' + $installed + ' - актуальная версия. Файлы программы не переустанавливаем.')
         Install-LockFile
     } else {
         throw ('Неожиданное решение по версии: ' + $decision)
@@ -662,7 +662,7 @@ function Invoke-Install {
 
     if ($script:AlreadyCurrent) {
         $text = @"
-Tuskdesk $installed уже установлен — это актуальная версия.
+Tuskdesk $installed уже установлен - это актуальная версия.
 
 ID: $id
 Пароль: $password

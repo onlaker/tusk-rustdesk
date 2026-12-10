@@ -1,4 +1,4 @@
-# Build the AGPL source archive that ships next to the site EXE.
+﻿# Build the AGPL source archive that ships next to the site EXE.
 # Archive = pinned upstream sources + Tuskdesk overlay changes + build scripts.
 #Requires -Version 5.1
 param(
@@ -62,7 +62,7 @@ Copy-Item -LiteralPath (Join-Path $ScriptDir 'New-AgplArchive.ps1') -Destination
 Copy-Item -LiteralPath (Join-Path $RepoRoot 'README.md') -Destination (Join-Path $destOverlay 'README.md') -Force
 
 $notice = @"
-Tuskdesk $($pin.product_version) — AGPL source bundle
+Tuskdesk $($pin.product_version) - AGPL source bundle
 =====================================================
 
 This archive corresponds to the Tuskdesk Windows client built from:

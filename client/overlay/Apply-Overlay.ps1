@@ -1,4 +1,4 @@
-# Apply the Tuskdesk overlay onto a checkout of the pinned RustDesk tag.
+﻿# Apply the Tuskdesk overlay onto a checkout of the pinned RustDesk tag.
 #Requires -Version 5.1
 param(
     [Parameter(Mandatory = $true)]
@@ -216,20 +216,21 @@ $lit = @'
 '@
 $aboutNew = @'
               SelectionArea(
-                  child: Text('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')
+                  child: Text('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
-                  child: Text('Если архив недоступен — свяжитесь с ТАСК.')
+                  child: Text('Если архив недоступен - свяжитесь с ТАСК.')
                       .marginSymmetric(vertical: 4.0)),
 '@
 if ($about.Contains($lit)) {
     $about = $about.Replace($lit, $aboutNew)
 } elseif ($about.Contains($lit.Replace("`n", "`r`n"))) {
     $about = $about.Replace($lit.Replace("`n", "`r`n"), $aboutNew.Replace("`n", "`r`n"))
-} elseif ($about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
+} elseif ($about.Contains('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4') -or
+           $about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
     Write-Host 'About dual-version already present'
 } else {
     throw 'About Version block not found for dual-version patch'
@@ -238,7 +239,7 @@ if ($about.Contains($lit)) {
 $about = $about.Replace(
     'Based on RustDesk (AGPL-3.0). Source archive ships next to this installer.',
     'На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
-# Banner: RustDesk blue → Tuskdesk navy.
+# Banner: RustDesk blue -> Tuskdesk navy.
 $about = $about.Replace('Color(0xFF2c8cff)', 'Color(0xFF033988)')
 $about = $about.Replace('Color(0xFF2C8CFF)', 'Color(0xFF033988)')
 [System.IO.File]::WriteAllText($aboutDart, $about, $utf8)

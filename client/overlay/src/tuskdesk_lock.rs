@@ -15,7 +15,7 @@ pub const TUSKDESK_LOCK_FILE: &str = "tuskdesk-lock.json";
 
 pub fn about_line() -> String {
     format!(
-        "Tuskdesk {} · на базе RustDesk {}",
+        "Tuskdesk {} - на базе RustDesk {}",
         TUSKDESK_PRODUCT_VERSION, TUSKDESK_UPSTREAM_VERSION
     )
 }

@@ -1,4 +1,4 @@
-# Builds the TUSK support installer window and copies the exe to client\dist.
+﻿# Builds the TUSK support installer window and copies the exe to client\dist.
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $UiRoot = Split-Path -Parent $PSScriptRoot

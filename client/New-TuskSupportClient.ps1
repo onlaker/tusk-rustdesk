@@ -32,7 +32,7 @@ function Get-PinMap([string]$Path) {
     return $map
 }
 
-if (-not (Test-Path -LiteralPath $PinFile)) { throw "Нет $PinFile — сначала нужен pin upstream." }
+if (-not (Test-Path -LiteralPath $PinFile)) { throw "Нет $PinFile - сначала нужен pin upstream." }
 $pin = Get-PinMap $PinFile
 
 $ServerIp = ([string]$ServerIp).Trim()
@@ -73,7 +73,7 @@ if ($keyBytes.Length -ne 32) {
     throw ("-PublicKey должен декодироваться в 32 байта (файл id_ed25519.pub, не id_ed25519).`n{0}" -f $usage)
 }
 if ($EngineerId -notmatch '^[0-9A-Za-z]{6,32}$') {
-    throw ("-EngineerId: один RustDesk ID инженера, буквы и цифры 6–32 символа, без запятых и '*'. Сейчас: '{0}'.`n{1}" -f $EngineerId, $usage)
+    throw ("-EngineerId: один RustDesk ID инженера, буквы и цифры 6-32 символа, без запятых и '*'. Сейчас: '{0}'.`n{1}" -f $EngineerId, $usage)
 }
 
 $templatePath = Join-Path $Root 'install.ps1'
@@ -87,7 +87,7 @@ New-Item -ItemType Directory -Force -Path $VendorDir | Out-Null
 if (-not (Test-Path -LiteralPath $Vendor)) {
     $build = Join-Path $Root 'overlay\Build-Tuskdesk.ps1'
     if (-not (Test-Path -LiteralPath $build)) { throw "Нет $build и нет готового $Vendor" }
-    Write-Host "Нет $Vendor — собираю overlay (Flutter/Rust/VS). Это долго."
+    Write-Host "Нет $Vendor - собираю overlay (Flutter/Rust/VS). Это долго."
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $build
     if ($LASTEXITCODE -ne 0) { throw "Build-Tuskdesk.ps1 не прошёл (код $LASTEXITCODE)" }
 }

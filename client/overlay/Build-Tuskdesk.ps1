@@ -1,4 +1,4 @@
-# Checkout pinned RustDesk, apply Tuskdesk overlay, build Windows x86_64 installer EXE.
+﻿# Checkout pinned RustDesk, apply Tuskdesk overlay, build Windows x86_64 installer EXE.
 # Requires the usual RustDesk Windows build toolchain (Flutter, Rust, vcpkg, VS).
 #Requires -Version 5.1
 param(
