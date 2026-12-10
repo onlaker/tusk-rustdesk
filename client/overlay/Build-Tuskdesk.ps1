@@ -1,5 +1,5 @@
 ﻿# Checkout pinned RustDesk, apply Tuskdesk overlay, build Windows x86_64 installer EXE.
-# Requires the usual RustDesk Windows build toolchain (Flutter, Rust, vcpkg, VS).
+# Requires RustDesk Windows toolchain: Flutter, Rust, VCPKG_ROOT, VS C++, LLVM/Clang (clang-cl + LIBCLANG_PATH).
 #Requires -Version 5.1
 param(
     # Override checkout/build directory. Must be ASCII-only (no Cyrillic) and without spaces:
@@ -147,6 +147,202 @@ Fix:
     throw ("MSVC link exists at {0} but is not first on PATH.`n`n{1}" -f $msvcLink, $hint)
 }
 
+function Test-IsClangCl([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    $name = [System.IO.Path]::GetFileNameWithoutExtension($Path)
+    return ($name -ieq 'clang-cl')
+}
+
+function Find-ClangCl {
+    $candidates = New-Object System.Collections.Generic.List[string]
+
+    foreach ($envName in @('CXX', 'CC', 'CXX_x86_64_pc_windows_msvc', 'CC_x86_64_pc_windows_msvc')) {
+        $val = [Environment]::GetEnvironmentVariable($envName)
+        if ($val -and (Test-IsClangCl $val) -and (Test-Path -LiteralPath $val)) {
+            $candidates.Add($val)
+        }
+    }
+
+    $cmd = Get-Command clang-cl.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.Source) { $candidates.Add([string]$cmd.Source) }
+
+    if ($env:LLVM_PATH) {
+        $candidates.Add((Join-Path $env:LLVM_PATH 'bin\clang-cl.exe'))
+        $candidates.Add((Join-Path $env:LLVM_PATH 'clang-cl.exe'))
+    }
+
+    foreach ($root in @(
+            ${env:ProgramFiles},
+            ${env:ProgramFiles(x86)},
+            (Join-Path ${env:ProgramFiles} 'LLVM'),
+            (Join-Path ${env:ProgramFiles(x86)} 'LLVM')
+        )) {
+        if (-not $root) { continue }
+        $candidates.Add((Join-Path $root 'bin\clang-cl.exe'))
+        $candidates.Add((Join-Path $root 'clang-cl.exe'))
+    }
+
+    $vs = Find-VsInstallPath
+    if ($vs) {
+        $candidates.Add((Join-Path $vs 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))
+        $candidates.Add((Join-Path $vs 'VC\Tools\Llvm\bin\clang-cl.exe'))
+        Get-ChildItem -Path (Join-Path $vs 'VC\Tools\Llvm') -Filter clang-cl.exe -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 4 |
+            ForEach-Object { $candidates.Add($_.FullName) }
+    }
+
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $clangRoot = & $vswhere -latest -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang `
+            -property installationPath 2>$null
+        if ($clangRoot) {
+            $clangRoot = ([string]$clangRoot).Trim()
+            $candidates.Add((Join-Path $clangRoot 'VC\Tools\Llvm\x64\bin\clang-cl.exe'))
+            $candidates.Add((Join-Path $clangRoot 'VC\Tools\Llvm\bin\clang-cl.exe'))
+        }
+    }
+
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c) -and (Test-IsClangCl $c)) {
+            return (Resolve-Path -LiteralPath $c).Path
+        }
+    }
+    return $null
+}
+
+function Find-LibClangDir([string]$ClangClPath) {
+    if ($env:LIBCLANG_PATH) {
+        $existing = $env:LIBCLANG_PATH.Trim().TrimEnd('\')
+        if ((Test-Path -LiteralPath (Join-Path $existing 'libclang.dll')) -or
+            (Test-Path -LiteralPath (Join-Path $existing 'libclang.lib'))) {
+            return $existing
+        }
+    }
+
+    $dirs = New-Object System.Collections.Generic.List[string]
+    if ($ClangClPath) {
+        $bin = Split-Path -Parent $ClangClPath
+        $dirs.Add($bin)
+        $dirs.Add((Join-Path (Split-Path -Parent $bin) 'lib'))
+        $dirs.Add((Join-Path (Split-Path -Parent $bin) 'bin'))
+    }
+    if ($env:LLVM_PATH) {
+        $dirs.Add((Join-Path $env:LLVM_PATH 'bin'))
+        $dirs.Add((Join-Path $env:LLVM_PATH 'lib'))
+        $dirs.Add($env:LLVM_PATH)
+    }
+    foreach ($root in @(${env:ProgramFiles}, ${env:ProgramFiles(x86)})) {
+        if (-not $root) { continue }
+        $dirs.Add((Join-Path $root 'LLVM\bin'))
+        $dirs.Add((Join-Path $root 'LLVM\lib'))
+    }
+    $vs = Find-VsInstallPath
+    if ($vs) {
+        $dirs.Add((Join-Path $vs 'VC\Tools\Llvm\x64\bin'))
+        $dirs.Add((Join-Path $vs 'VC\Tools\Llvm\bin'))
+    }
+
+    foreach ($d in $dirs) {
+        if (-not $d) { continue }
+        if (Test-Path -LiteralPath (Join-Path $d 'libclang.dll')) { return $d }
+    }
+    return $null
+}
+
+function Assert-VcpkgRootReady {
+    $root = [string]$env:VCPKG_ROOT
+    if ([string]::IsNullOrWhiteSpace($root)) {
+        throw @'
+VCPKG_ROOT is not set.
+
+RustDesk Windows builds need vcpkg (official docs / CI). Example:
+  git clone https://github.com/microsoft/vcpkg C:\vcpkg
+  C:\vcpkg\bootstrap-vcpkg.bat
+  setx VCPKG_ROOT C:\vcpkg
+  # new shell, then:
+  %VCPKG_ROOT%\vcpkg install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static
+
+Then re-run Build-Tuskdesk.ps1 from a shell where VCPKG_ROOT is set.
+'@
+    }
+    $vcpkgExe = Join-Path $root 'vcpkg.exe'
+    if (-not (Test-Path -LiteralPath $vcpkgExe)) {
+        throw ("VCPKG_ROOT={0} but vcpkg.exe not found. Point VCPKG_ROOT at a bootstrapped vcpkg tree." -f $root)
+    }
+    Write-Host ('Using VCPKG_ROOT: {0}' -f $root)
+}
+
+function Assert-ClangClReady {
+    # rustdesk-org/rust-webm (webm-sys) unconditionally passes GCC flags
+    # (-fno-rtti -std=gnu++11 -fno-exceptions). MSVC cl.exe rejects them (D9002 / exit 2).
+    # Official RustDesk Windows CI installs LLVM/Clang; clang-cl accepts those flags
+    # while still targeting the MSVC ABI/linker.
+    $clangCl = Find-ClangCl
+    if (-not $clangCl) {
+        throw @'
+clang-cl.exe not found (required for webm-sys / RustDesk Windows MSVC build).
+
+Cause:
+  webm-sys build.rs always passes -fno-rtti -std=gnu++11 -fno-exceptions.
+  MSVC cl.exe does not accept those flags (warning D9002, then build exit 2).
+
+Official path (same as rustdesk/rustdesk Windows CI): install LLVM/Clang and put it on PATH.
+
+Option A - LLVM release (recommended, matches CI LLVM_VERSION ~15+):
+  1. Install from https://github.com/llvm/llvm-project/releases
+     (Windows x64 installer, e.g. LLVM-15.0.6-win64.exe) or https://releases.llvm.org/
+  2. Tick "Add LLVM to the system PATH" OR add "C:\Program Files\LLVM\bin" to PATH
+  3. setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
+  4. Open a new shell and re-run Build-Tuskdesk.ps1
+
+Option B - Visual Studio "C++ Clang tools for Windows":
+  VS Installer -> Modify -> Individual components ->
+    "C++ Clang Compiler for Windows" (Microsoft.VisualStudio.Component.VC.Llvm.Clang)
+  Then re-run from "x64 Native Tools Command Prompt for VS".
+
+Optional override:
+  $env:CC = "C:\Program Files\LLVM\bin\clang-cl.exe"
+  $env:CXX = $env:CC
+'@
+    }
+
+    $clangBin = Split-Path -Parent $clangCl
+    $env:Path = $clangBin + ';' + $env:Path
+    $env:CC = $clangCl
+    $env:CXX = $clangCl
+    $env:CC_x86_64_pc_windows_msvc = $clangCl
+    $env:CXX_x86_64_pc_windows_msvc = $clangCl
+    # Newer cc-rs: prefer clang-cl over cl.exe when both exist.
+    $env:CC_PREFER_CLANG_CL_OVER_MSVC = '1'
+
+    # Drop stale GCC/MSVC flag soup that would confuse clang-cl / cl discovery.
+    foreach ($n in @('CFLAGS', 'CXXFLAGS', 'CFLAGS_x86_64_pc_windows_msvc', 'CXXFLAGS_x86_64_pc_windows_msvc')) {
+        if (Test-Path -Path ('Env:' + $n)) {
+            Remove-Item -Path ('Env:' + $n) -ErrorAction SilentlyContinue
+        }
+    }
+
+    $libclangDir = Find-LibClangDir $clangCl
+    if (-not $libclangDir) {
+        throw @'
+LIBCLANG_PATH / libclang.dll not found.
+
+bindgen (RustDesk deps) needs LLVM libclang on Windows.
+After installing LLVM:
+  setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
+Open a new shell, confirm:
+  dir "$env:LIBCLANG_PATH\libclang.dll"
+Then re-run Build-Tuskdesk.ps1.
+'@
+    }
+    $env:LIBCLANG_PATH = $libclangDir
+
+    Write-Host ('Using clang-cl (webm-sys): {0}' -f $clangCl)
+    Write-Host ('LIBCLANG_PATH: {0}' -f $env:LIBCLANG_PATH)
+    Write-Host 'CC/CXX forced to clang-cl; CC_PREFER_CLANG_CL_OVER_MSVC=1'
+}
+
 if (-not (Test-Path -LiteralPath $PinFile)) { throw "Missing $PinFile" }
 if (-not (Test-Path -LiteralPath $Apply)) { throw "Missing $Apply" }
 $pin = Get-PinMap $PinFile
@@ -220,6 +416,9 @@ if ($SkipBuild) {
 
 # Prefer MSVC link over Git\usr\bin\link (GNU) before cargo/flutter build.
 Assert-MsvcLinkerReady
+# RustDesk Windows requires vcpkg + LLVM/clang-cl (webm-sys GCC flags break cl.exe).
+Assert-VcpkgRootReady
+Assert-ClangClReady
 
 Push-Location $repo
 try {

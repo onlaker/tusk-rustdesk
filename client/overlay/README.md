@@ -38,10 +38,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskd
 
 Результат: `client\vendor\tuskdesk-0.2.0-x86_64.exe`.
 
-Нужны toolchain RustDesk (Flutter, Rust, vcpkg, **MSVC**).  
-Перед `build.py` скрипт грузит `vcvars64`/`VsDevCmd` и проверяет, что первый `link` — MSVC, не `Git\usr\bin\link` (иначе `link: extra operand`).
+Нужны toolchain RustDesk (как в официальном Windows CI):
 
-Ручная проверка:
+| Требование | Зачем |
+| --- | --- |
+| Flutter + Rust | `build.py --flutter --portable` |
+| VS C++ / MSVC `link.exe` | линковка (не Git GNU `link`) |
+| `VCPKG_ROOT` + static libs | libvpx/libyuv/opus/aom |
+| **LLVM/Clang (`clang-cl` + `LIBCLANG_PATH`)** | **обязательно**: `webm-sys` (rustdesk-org/rust-webm) всегда передаёт `-fno-rtti -std=gnu++11 -fno-exceptions`; `cl.exe` отвечает D9002 и падает с exit 2 |
+
+Перед `build.py` скрипт:
+1. грузит `vcvars64`/`VsDevCmd` и проверяет, что первый `link` — MSVC;
+2. проверяет `VCPKG_ROOT`;
+3. ищет `clang-cl`, выставляет `CC`/`CXX`/`CC_*_msvc` на него, `CC_PREFER_CLANG_CL_OVER_MSVC=1`, и `LIBCLANG_PATH`.
+
+LLVM (официальный путь, как CI `KyleMayes/install-llvm-action`, версия ~15+):
+```powershell
+# Installer: https://github.com/llvm/llvm-project/releases (LLVM-*-win64.exe)
+# поставьте галку "Add LLVM to the system PATH", затем:
+setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
+# новый shell:
+where clang-cl
+dir "$env:LIBCLANG_PATH\libclang.dll"
+```
+Альтернатива: VS Installer → Individual components → **C++ Clang Compiler for Windows**.
+
+Ручная проверка линкера:
 ```powershell
 where link
 # OK:  ...\VC\Tools\MSVC\...\Hostx64\x64\link.exe
