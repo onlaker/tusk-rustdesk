@@ -69,7 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw "Apply-Overlay failed: $LASTEXITCODE" }
 
 $commonHead = (git -C (Join-Path $repo 'libs\hbb_common') rev-parse HEAD).Trim()
 if ($commonHead -ne $pin.hbb_common_commit) {
-    Write-Warning "hbb_common HEAD=$commonHead pin=$($pin.hbb_common_commit) — check submodule pin"
+    Write-Warning ('hbb_common HEAD={0} pin={1} - check submodule pin' -f $commonHead, $pin.hbb_common_commit)
 }
 
 if ($SkipBuild) {
@@ -82,7 +82,7 @@ try {
     # Official Windows flutter build entry used by RustDesk CI / docs.
     python3 build.py --flutter --portable
     if ($LASTEXITCODE -ne 0) {
-        throw "rustdesk build.py failed with code $LASTEXITCODE"
+        throw ('rustdesk build.py failed with code {0}' -f $LASTEXITCODE)
     }
 } finally {
     Pop-Location
@@ -94,7 +94,6 @@ $outName = 'tuskdesk-{0}-x86_64.exe' -f $pin.product_version
 $out = Join-Path $vendor $outName
 
 $candidates = @(
-    (Join-Path $repo 'rustdesk-' + $pin.upstream_version + '-x86_64.exe'),
     (Join-Path $repo ('rustdesk-{0}-x86_64.exe' -f $pin.upstream_version)),
     (Join-Path $repo 'flutter\build\windows\x64\runner\Release\rustdesk.exe')
 )
@@ -110,7 +109,7 @@ foreach ($c in $candidates) {
     if ($c -and (Test-Path -LiteralPath $c)) { $built = $c; break }
 }
 if (-not $built) {
-    throw "Build finished but no Tuskdesk/RustDesk EXE found under $repo. Copy the portable/setup EXE to $out manually."
+    throw ('Build finished but no Tuskdesk/RustDesk EXE found under {0}. Copy the portable/setup EXE to {1} manually.' -f $repo, $out)
 }
 Copy-Item -LiteralPath $built -Destination $out -Force
 Write-Output $out
