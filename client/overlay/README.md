@@ -1,0 +1,39 @@
+# Tuskdesk overlay (RustDesk 1.5.4)
+
+Неглубокий rebuild официального тега RustDesk под продукт **Tuskdesk 0.2.0**.
+
+## Pin
+
+См. `upstream.pin`:
+
+- tag `1.5.4` / commit `244a2dc3e66453747902824b618f5a73dfd17d80`
+- `hbb_common` `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`
+- product version `0.2.0` (протокол/`crate::VERSION` остаётся `1.5.4`)
+
+## Что меняет overlay
+
+1. `APP_NAME` / ProductName → **Tuskdesk** (отдельный product id от обычного RustDesk).
+2. Пустой `RENDEZVOUS_SERVERS` — нет отката на публичный `rs-ny.rustdesk.com`.
+3. `tuskdesk-lock.json` рядом с EXE → `OVERWRITE_SETTINGS` (server / relay / key); штатный UI их не меняет.
+4. Auto-update выключен: `APP_NAME != RustDesk` → `is_custom_client()`; плюс `enable-check-update=N` в lock.
+5. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК.
+6. `DisplayVersion` / winres ProductVersion = `0.2.0`.
+
+Иконки/тема **не** в этом PR.
+
+## Сборка Windows
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
+```
+
+Результат: `client\vendor\tuskdesk-0.2.0-x86_64.exe`.
+
+Нужны toolchain RustDesk (Flutter, Rust, vcpkg, VS). Затем:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp ... -PublicKey ... -EngineerId ...
+```
+
+Это упакует offline IExpress-обёртку и рядом положит AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`.
