@@ -57,13 +57,52 @@ function Find-VsInstallPath {
     return $null
 }
 
-function Find-MsvcLink {
+function Get-MsvcVersionKey([string]$VersionFolderName) {
+    # "14.52.37025" -> sortable Version; invalid names sort as 0.0.
+    try {
+        return [version]$VersionFolderName
+    } catch {
+        return [version]'0.0'
+    }
+}
+
+function Get-MsvcToolsetInfos {
+    # Prefer the newest VC\Tools\MSVC\<ver>\bin\Hostx64\x64 (not the first recursive hit).
+    # Mixing an older cl.exe with newer STL headers causes STL1001 (expected MSVC 19.52+).
     $install = Find-VsInstallPath
-    if (-not $install) { return $null }
-    $link = Get-ChildItem -Path (Join-Path $install 'VC\Tools\MSVC') -Filter link.exe -Recurse -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\Hostx64\\x64\\link\.exe$' } |
-        Select-Object -First 1
-    if ($link) { return $link.FullName }
+    if (-not $install) { return @() }
+    $msvcRoot = Join-Path $install 'VC\Tools\MSVC'
+    if (-not (Test-Path -LiteralPath $msvcRoot)) { return @() }
+
+    $list = New-Object System.Collections.Generic.List[object]
+    Get-ChildItem -LiteralPath $msvcRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+        $verName = $_.Name
+        $bin = Join-Path $_.FullName 'bin\Hostx64\x64'
+        $cl = Join-Path $bin 'cl.exe'
+        $link = Join-Path $bin 'link.exe'
+        if ((Test-Path -LiteralPath $cl) -and (Test-Path -LiteralPath $link)) {
+            $list.Add([pscustomobject]@{
+                    VersionName = $verName
+                    VersionKey  = (Get-MsvcVersionKey $verName)
+                    BinDir      = $bin
+                    ClPath      = $cl
+                    LinkPath    = $link
+                    InstallPath = $install
+                })
+        }
+    }
+    return @($list | Sort-Object -Property VersionKey -Descending)
+}
+
+function Find-NewestMsvcToolset {
+    $all = Get-MsvcToolsetInfos
+    if ($all -and $all.Count -gt 0) { return $all[0] }
+    return $null
+}
+
+function Find-MsvcLink {
+    $toolset = Find-NewestMsvcToolset
+    if ($toolset) { return [string]$toolset.LinkPath }
     return $null
 }
 
@@ -87,17 +126,40 @@ function Get-FirstLinkOnPath {
     return $null
 }
 
-function Import-VsDevEnvironment {
+function Get-FirstClOnPath {
+    $cmd = Get-Command cl.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd -and $cmd.Source) { return [string]$cmd.Source }
+    $where = & where.exe cl 2>$null
+    if ($where) {
+        $first = @($where | Where-Object { $_ -and $_.Trim() }) | Select-Object -First 1
+        if ($first) { return [string]$first }
+    }
+    return $null
+}
+
+function Import-VsDevEnvironment([string]$VcVersionName = '') {
     $install = Find-VsInstallPath
     if (-not $install) { return $false }
-    $vcvars = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
+    $vcvarsAll = Join-Path $install 'VC\Auxiliary\Build\vcvarsall.bat'
+    $vcvars64 = Join-Path $install 'VC\Auxiliary\Build\vcvars64.bat'
     $batchCmd = $null
-    if (Test-Path -LiteralPath $vcvars) {
-        $batchCmd = '"' + $vcvars + '" && set'
+    # Pin -vcvars_ver so INCLUDE/LIB match the newest toolset (avoids STL1001 mismatch).
+    if ((Test-Path -LiteralPath $vcvarsAll) -and -not [string]::IsNullOrWhiteSpace($VcVersionName)) {
+        $batchCmd = '"' + $vcvarsAll + '" x64 -vcvars_ver=' + $VcVersionName + ' && set'
+    } elseif (Test-Path -LiteralPath $vcvars64) {
+        if (-not [string]::IsNullOrWhiteSpace($VcVersionName)) {
+            $batchCmd = '"' + $vcvars64 + '" -vcvars_ver=' + $VcVersionName + ' && set'
+        } else {
+            $batchCmd = '"' + $vcvars64 + '" && set'
+        }
     } else {
         $vsDev = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
         if (-not (Test-Path -LiteralPath $vsDev)) { return $false }
-        $batchCmd = '"' + $vsDev + '" -arch=amd64 -host_arch=amd64 && set'
+        if (-not [string]::IsNullOrWhiteSpace($VcVersionName)) {
+            $batchCmd = '"' + $vsDev + '" -arch=amd64 -host_arch=amd64 -vcvars_ver=' + $VcVersionName + ' && set'
+        } else {
+            $batchCmd = '"' + $vsDev + '" -arch=amd64 -host_arch=amd64 && set'
+        }
     }
     $lines = & cmd.exe /c $batchCmd 2>$null
     if (-not $lines) { return $false }
@@ -109,17 +171,50 @@ function Import-VsDevEnvironment {
     return $true
 }
 
+function Set-NewestMsvcBinFirstOnPath([string]$NewestBinDir) {
+    if ([string]::IsNullOrWhiteSpace($NewestBinDir)) { return }
+    $newestNorm = $NewestBinDir.TrimEnd('\').ToLowerInvariant()
+    $parts = @($env:Path -split ';' | Where-Object { $_ -and $_.Trim() })
+    $kept = New-Object System.Collections.Generic.List[string]
+    foreach ($p in $parts) {
+        $n = $p.TrimEnd('\').ToLowerInvariant()
+        # Drop every Hostx64\x64 MSVC bin; re-add newest at front so cl/link/headers match.
+        if ($n -match '(?i)\\vc\\tools\\msvc\\[^\\]+\\bin\\hostx64\\x64$') { continue }
+        if ($n -eq $newestNorm) { continue }
+        $kept.Add($p)
+    }
+    $env:Path = $NewestBinDir + ';' + ($kept -join ';')
+}
+
 function Assert-MsvcLinkerReady {
-    $imported = Import-VsDevEnvironment
-    $msvcLink = Find-MsvcLink
-    if ($msvcLink) {
-        $env:Path = (Split-Path -Parent $msvcLink) + ';' + $env:Path
+    $toolset = Find-NewestMsvcToolset
+    $vcVer = if ($toolset) { [string]$toolset.VersionName } else { '' }
+    $imported = Import-VsDevEnvironment -VcVersionName $vcVer
+
+    if ($toolset) {
+        Set-NewestMsvcBinFirstOnPath $toolset.BinDir
+        Write-Host ('Using MSVC toolset: {0}' -f $toolset.VersionName)
+        Write-Host ('Using MSVC cl: {0}' -f $toolset.ClPath)
+        Write-Host ('Using MSVC linker: {0}' -f $toolset.LinkPath)
+    } else {
+        $msvcLink = Find-MsvcLink
+        if ($msvcLink) {
+            Set-NewestMsvcBinFirstOnPath (Split-Path -Parent $msvcLink)
+        }
     }
 
-    $first = Get-FirstLinkOnPath
-    if (Test-IsMsvcLink $first) {
-        Write-Host ('Using MSVC linker: {0}' -f $first)
-        if ($imported) { Write-Host 'VS x64 environment loaded (vcvars64/VsDevCmd).' }
+    $firstLink = Get-FirstLinkOnPath
+    $firstCl = Get-FirstClOnPath
+    if ($toolset -and $firstCl -and ($firstCl -ne $toolset.ClPath)) {
+        Write-Warning ("First cl.exe on PATH is not the newest toolset:`n  PATH: {0}`n  expected: {1}" -f $firstCl, $toolset.ClPath)
+    }
+    if (Test-IsMsvcLink $firstLink) {
+        if ($imported) {
+            Write-Host ('VS x64 environment loaded (vcvars, -vcvars_ver={0}).' -f $(if ($vcVer) { $vcVer } else { 'default' }))
+        }
+        if ($firstLink -and $toolset -and ($firstLink -ne $toolset.LinkPath)) {
+            Write-Warning ("First link.exe on PATH differs from newest toolset:`n  PATH: {0}`n  expected: {1}" -f $firstLink, $toolset.LinkPath)
+        }
         return
     }
 
@@ -129,23 +224,30 @@ Wrong or missing Microsoft linker (link.exe).
 "link: extra operand" usually means PATH hits Git\usr\bin\link (GNU),
 not MSVC link.exe from Visual Studio Build Tools.
 
+STL1001 "expected MSVC Compiler 19.52 or newer" usually means an older
+cl.exe (e.g. 14.44) is first on PATH while INCLUDE points at a newer
+toolset (e.g. 14.52). Build-Tuskdesk prefers the newest Hostx64\x64 bin.
+
 Immediate check:
   where link
-  # first line must be ...\VC\Tools\MSVC\...\Hostx64\x64\link.exe
+  where cl
+  # first lines must be the SAME newest ...\MSVC\<ver>\bin\Hostx64\x64\...
   # NOT ...\Git\usr\bin\link.exe
+  # NOT an older MSVC\<older-ver>\... while headers are newer
 
 Fix:
 1. Install Visual Studio Build Tools with "Desktop development with C++"
 2. Open "x64 Native Tools Command Prompt for VS" (or "Developer PowerShell for VS")
 3. Re-run Build-Tuskdesk.ps1 from that prompt so vcvars is already loaded
+4. Interim: put ...\MSVC\<newest>\bin\HostX64\x64 ahead of older toolsets on PATH
 '@
-    if ($first) {
-        throw ("First link.exe on PATH is not MSVC:`n  {0}`n`n{1}" -f $first, $hint)
+    if ($firstLink) {
+        throw ("First link.exe on PATH is not MSVC:`n  {0}`n`n{1}" -f $firstLink, $hint)
     }
-    if (-not $msvcLink) {
-        throw ("MSVC link.exe not found via vswhere.`n`n{0}" -f $hint)
+    if (-not $toolset) {
+        throw ("MSVC Hostx64\x64 toolset not found via vswhere.`n`n{0}" -f $hint)
     }
-    throw ("MSVC link exists at {0} but is not first on PATH.`n`n{1}" -f $msvcLink, $hint)
+    throw ("MSVC link exists at {0} but is not first on PATH.`n`n{1}" -f $toolset.LinkPath, $hint)
 }
 
 function Test-IsClangCl([string]$Path) {

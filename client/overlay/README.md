@@ -65,13 +65,16 @@ dir "$env:LIBCLANG_PATH\libclang.dll"
 ```
 Альтернатива: VS → Individual components → **C++ Clang Compiler for Windows**.
 
-Ручная проверка линкера:
+Ручная проверка линкера/компилятора:
 ```powershell
 where link
-# OK:  ...\VC\Tools\MSVC\...\Hostx64\x64\link.exe
+where cl
+# OK:  оба из одного новейшего ...\VC\Tools\MSVC\<ver>\bin\Hostx64\x64\
 # BAD: ...\Git\usr\bin\link.exe
+# BAD: cl из 14.44.*, а INCLUDE/STL из 14.52.*  -> STL1001 Unexpected compiler version
 ```
-Если BAD — откройте **x64 Native Tools Command Prompt for VS** (или Developer PowerShell for VS) и запускайте `Build-Tuskdesk.ps1` оттуда.
+Скрипт сам выбирает **новейший** toolset и ставит его bin первым в PATH (`-vcvars_ver=...`).  
+Если BAD — **x64 Native Tools Command Prompt for VS**, либо вручную поставьте `...\MSVC\<newest>\bin\HostX64\x64` раньше старых версий.
 
 Затем:
 
