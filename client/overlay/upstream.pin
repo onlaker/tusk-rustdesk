@@ -12,6 +12,10 @@ upstream_commit=244a2dc3e66453747902824b618f5a73dfd17d80
 hbb_common_repo=https://github.com/rustdesk/hbb_common
 hbb_common_commit=4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae
 
+# rustdesk-org/rust-webm rev from Cargo.lock @ upstream_tag (webm-sys MSVC patch target)
+rust_webm_repo=https://github.com/rustdesk-org/rust-webm
+rust_webm_commit=d2c4d3ac133c7b0e4c0f656da710b48391981e64
+
 # Protocol / RustDesk version string stays upstream (must not become 0.2.0).
 upstream_version=1.5.4
 

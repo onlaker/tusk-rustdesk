@@ -58,9 +58,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните `serverIp` / `publicKey` / `engineerId`, и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
-`Build-Tuskdesk.ps1` клонирует pin в **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII-only; не `%LOCALAPPDATA%`), грузит VS x64 env (`vcvars64`), проверяет MSVC `link`, `VCPKG_ROOT` и **LLVM `clang-cl` + `LIBCLANG_PATH`**, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe`. Override: `-WorkRoot` / `$env:TUSKDESK_BUILD_ROOT`.
+`Build-Tuskdesk.ps1` клонирует pin в **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII-only; не `%LOCALAPPDATA%`), грузит VS x64 env (`vcvars64`), проверяет MSVC `link`, `VCPKG_ROOT`, **`LIBCLANG_PATH`**, патчит **webm-sys под MSVC `cl`**, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe`. Override: `-WorkRoot` / `$env:TUSKDESK_BUILD_ROOT`.
 
-Почему LLVM обязателен: `webm-sys` (rustdesk-org/rust-webm на RustDesk 1.5.4) всегда передаёт GCC-флаги в C++; `cl.exe` их не принимает (D9002 → exit 2). Скрипт форсирует `clang-cl` (как Windows CI RustDesk с LLVM). Установка: [LLVM releases](https://github.com/llvm/llvm-project/releases) → `setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"`, либо компонент VS **C++ Clang Compiler for Windows**. При `link: extra operand` — **x64 Native Tools Command Prompt for VS**.
+`webm-sys` upstream всегда шлёт GCC-флаги (`-fno-rtti` …) → D9002 на `cl.exe`. Скрипт патчит Cargo-checkout `build.rs` и **не** форсит `CC=clang-cl` (иначе падает `dylib_virtual_display` / `IddController.c`). LLVM нужен для **bindgen** (`LIBCLANG_PATH`): [LLVM releases](https://github.com/llvm/llvm-project/releases) или VS **C++ Clang Compiler for Windows**. При `link: extra operand` — **x64 Native Tools Command Prompt for VS**.
 
 `New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 

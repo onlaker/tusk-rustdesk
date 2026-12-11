@@ -43,25 +43,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskd
 | Требование | Зачем |
 | --- | --- |
 | Flutter + Rust | `build.py --flutter --portable` |
-| VS C++ / MSVC `link.exe` | линковка (не Git GNU `link`) |
+| VS C++ / MSVC `cl.exe` + `link.exe` | C/C++ crates + линковка (не Git GNU `link`) |
 | `VCPKG_ROOT` + static libs | libvpx/libyuv/opus/aom |
-| **LLVM/Clang (`clang-cl` + `LIBCLANG_PATH`)** | **обязательно**: `webm-sys` (rustdesk-org/rust-webm) всегда передаёт `-fno-rtti -std=gnu++11 -fno-exceptions`; `cl.exe` отвечает D9002 и падает с exit 2 |
+| **LLVM `LIBCLANG_PATH` (libclang.dll)** | bindgen; **не** форсим `CC=clang-cl` |
+
+`webm-sys` (rustdesk-org/rust-webm) в upstream всегда передаёт `-fno-rtti -std=gnu++11 -fno-exceptions` → `cl.exe` D9002.  
+Скрипт после `cargo fetch --locked` **патчит** `build.rs` в Cargo git checkout (`patches/webm-sys-build.rs`), чтобы `cl.exe` собирал webm-sys без смены lockfile. Глобальный `CC=clang-cl` ломает `dylib_virtual_display` (`IddController.c`, format-security) — его **не** выставляем.
 
 Перед `build.py` скрипт:
-1. грузит `vcvars64`/`VsDevCmd` и проверяет, что первый `link` — MSVC;
+1. грузит `vcvars64`/`VsDevCmd`, проверяет MSVC `link`;
 2. проверяет `VCPKG_ROOT`;
-3. ищет `clang-cl`, выставляет `CC`/`CXX`/`CC_*_msvc` на него, `CC_PREFER_CLANG_CL_OVER_MSVC=1`, и `LIBCLANG_PATH`.
+3. выставляет `LIBCLANG_PATH`, **сбрасывает** принудительный `CC`/`CXX`=clang-cl;
+4. `cargo fetch --locked` + патч webm-sys `build.rs` под MSVC `cl`.
 
-LLVM (официальный путь, как CI `KyleMayes/install-llvm-action`, версия ~15+):
+LLVM (bindgen, как CI):
 ```powershell
 # Installer: https://github.com/llvm/llvm-project/releases (LLVM-*-win64.exe)
-# поставьте галку "Add LLVM to the system PATH", затем:
 setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
 # новый shell:
-where clang-cl
 dir "$env:LIBCLANG_PATH\libclang.dll"
 ```
-Альтернатива: VS Installer → Individual components → **C++ Clang Compiler for Windows**.
+Альтернатива: VS → Individual components → **C++ Clang Compiler for Windows**.
 
 Ручная проверка линкера:
 ```powershell

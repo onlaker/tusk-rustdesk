@@ -1,5 +1,6 @@
 ﻿# Checkout pinned RustDesk, apply Tuskdesk overlay, build Windows x86_64 installer EXE.
-# Requires RustDesk Windows toolchain: Flutter, Rust, VCPKG_ROOT, VS C++, LLVM/Clang (clang-cl + LIBCLANG_PATH).
+# Requires RustDesk Windows toolchain: Flutter, Rust, VCPKG_ROOT, VS C++ (MSVC cl/link), LLVM libclang (bindgen).
+# webm-sys is patched for MSVC cl; do not force global CC/CXX=clang-cl (breaks dylib_virtual_display).
 #Requires -Version 5.1
 param(
     # Override checkout/build directory. Must be ASCII-only (no Cyrillic) and without spaces:
@@ -273,74 +274,145 @@ Then re-run Build-Tuskdesk.ps1 from a shell where VCPKG_ROOT is set.
     Write-Host ('Using VCPKG_ROOT: {0}' -f $root)
 }
 
-function Assert-ClangClReady {
-    # rustdesk-org/rust-webm (webm-sys) unconditionally passes GCC flags
-    # (-fno-rtti -std=gnu++11 -fno-exceptions). MSVC cl.exe rejects them (D9002 / exit 2).
-    # Official RustDesk Windows CI installs LLVM/Clang; clang-cl accepts those flags
-    # while still targeting the MSVC ABI/linker.
-    $clangCl = Find-ClangCl
-    if (-not $clangCl) {
-        throw @'
-clang-cl.exe not found (required for webm-sys / RustDesk Windows MSVC build).
-
-Cause:
-  webm-sys build.rs always passes -fno-rtti -std=gnu++11 -fno-exceptions.
-  MSVC cl.exe does not accept those flags (warning D9002, then build exit 2).
-
-Official path (same as rustdesk/rustdesk Windows CI): install LLVM/Clang and put it on PATH.
-
-Option A - LLVM release (recommended, matches CI LLVM_VERSION ~15+):
-  1. Install from https://github.com/llvm/llvm-project/releases
-     (Windows x64 installer, e.g. LLVM-15.0.6-win64.exe) or https://releases.llvm.org/
-  2. Tick "Add LLVM to the system PATH" OR add "C:\Program Files\LLVM\bin" to PATH
-  3. setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
-  4. Open a new shell and re-run Build-Tuskdesk.ps1
-
-Option B - Visual Studio "C++ Clang tools for Windows":
-  VS Installer -> Modify -> Individual components ->
-    "C++ Clang Compiler for Windows" (Microsoft.VisualStudio.Component.VC.Llvm.Clang)
-  Then re-run from "x64 Native Tools Command Prompt for VS".
-
-Optional override:
-  $env:CC = "C:\Program Files\LLVM\bin\clang-cl.exe"
-  $env:CXX = $env:CC
-'@
+function Clear-ForcedClangClCompilerEnv {
+    # Previous Build-Tuskdesk runs forced CC/CXX=clang-cl for webm-sys; that also compiled
+    # dylib_virtual_display IddController.c with clang-cl and failed on format-security.
+    # Prefer MSVC cl.exe globally; webm-sys is patched instead (Ensure-WebmSysMsvcPatch).
+    if (Test-Path Env:CC_PREFER_CLANG_CL_OVER_MSVC) {
+        Remove-Item Env:CC_PREFER_CLANG_CL_OVER_MSVC -ErrorAction SilentlyContinue
+        Write-Host 'Cleared CC_PREFER_CLANG_CL_OVER_MSVC (use MSVC cl.exe).'
     }
-
-    $clangBin = Split-Path -Parent $clangCl
-    $env:Path = $clangBin + ';' + $env:Path
-    $env:CC = $clangCl
-    $env:CXX = $clangCl
-    $env:CC_x86_64_pc_windows_msvc = $clangCl
-    $env:CXX_x86_64_pc_windows_msvc = $clangCl
-    # Newer cc-rs: prefer clang-cl over cl.exe when both exist.
-    $env:CC_PREFER_CLANG_CL_OVER_MSVC = '1'
-
-    # Drop stale GCC/MSVC flag soup that would confuse clang-cl / cl discovery.
-    foreach ($n in @('CFLAGS', 'CXXFLAGS', 'CFLAGS_x86_64_pc_windows_msvc', 'CXXFLAGS_x86_64_pc_windows_msvc')) {
-        if (Test-Path -Path ('Env:' + $n)) {
+    foreach ($n in @(
+            'CC', 'CXX',
+            'CC_x86_64_pc_windows_msvc', 'CXX_x86_64_pc_windows_msvc',
+            'HOST_CC', 'HOST_CXX'
+        )) {
+        $val = [Environment]::GetEnvironmentVariable($n)
+        if ($val -and (Test-IsClangCl $val)) {
             Remove-Item -Path ('Env:' + $n) -ErrorAction SilentlyContinue
+            Write-Host ('Cleared {0} (was clang-cl); MSVC cl.exe will be used.' -f $n)
         }
+    }
+}
+
+function Assert-LibClangReady {
+    # bindgen (scrap and others) needs libclang on Windows. Official RustDesk CI installs LLVM.
+    # Do NOT force CC/CXX=clang-cl: that breaks dylib_virtual_display (IddController.c).
+    Clear-ForcedClangClCompilerEnv
+
+    $clangCl = Find-ClangCl
+    if ($clangCl) {
+        $llvmBin = Split-Path -Parent $clangCl
+        if ($env:Path -notlike ("*{0}*" -f $llvmBin)) {
+            $env:Path = $llvmBin + ';' + $env:Path
+        }
+        Write-Host ('LLVM on PATH (bindgen discovery): {0}' -f $llvmBin)
     }
 
     $libclangDir = Find-LibClangDir $clangCl
     if (-not $libclangDir) {
         throw @'
-LIBCLANG_PATH / libclang.dll not found.
+LIBCLANG_PATH / libclang.dll not found (required for RustDesk bindgen on Windows).
 
-bindgen (RustDesk deps) needs LLVM libclang on Windows.
-After installing LLVM:
+Install LLVM (same as rustdesk/rustdesk Windows CI), then:
   setx LIBCLANG_PATH "C:\Program Files\LLVM\bin"
-Open a new shell, confirm:
+Open a new shell and confirm:
   dir "$env:LIBCLANG_PATH\libclang.dll"
-Then re-run Build-Tuskdesk.ps1.
+
+Installer: https://github.com/llvm/llvm-project/releases (LLVM-*-win64.exe)
+Or VS Installer -> Individual components -> "C++ Clang Compiler for Windows".
+
+Note: Tuskdesk does not force CC/CXX=clang-cl. MSVC cl.exe builds C/C++ crates;
+webm-sys GCC flags are stripped via an overlay patch (see patches/webm-sys-build.rs).
 '@
     }
     $env:LIBCLANG_PATH = $libclangDir
-
-    Write-Host ('Using clang-cl (webm-sys): {0}' -f $clangCl)
     Write-Host ('LIBCLANG_PATH: {0}' -f $env:LIBCLANG_PATH)
-    Write-Host 'CC/CXX forced to clang-cl; CC_PREFER_CLANG_CL_OVER_MSVC=1'
+    Write-Host 'C/C++ compiler: MSVC cl.exe (CC/CXX not forced to clang-cl)'
+}
+
+function Get-CargoHomePath {
+    if (-not [string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
+        return $env:CARGO_HOME.TrimEnd('\')
+    }
+    return (Join-Path $env:USERPROFILE '.cargo')
+}
+
+function Test-WebmSysBuildNeedsMsvcPatch([string]$BuildRsPath) {
+    if (-not (Test-Path -LiteralPath $BuildRsPath)) { return $false }
+    $text = [System.IO.File]::ReadAllText($BuildRsPath)
+    # Unpatched upstream always uses unconditional c.flag("-fno-rtti").
+    return $text.Contains('c.flag("-fno-rtti")')
+}
+
+function Ensure-WebmSysMsvcPatch([string]$RustDeskRoot, [hashtable]$Pin) {
+    # rustdesk-org/rust-webm build.rs always passes -fno-rtti/-std=gnu++11/-fno-exceptions.
+    # Patch the Cargo git checkout in place so MSVC cl.exe can build webm-sys while
+    # build.py's `cargo build --locked` keeps working (no Cargo.toml [patch] / lock churn).
+    # Global CC=clang-cl is intentionally NOT used (breaks dylib_virtual_display).
+    $patchFile = Join-Path $OverlayRoot 'patches\webm-sys-build.rs'
+    if (-not (Test-Path -LiteralPath $patchFile)) {
+        throw ("Missing webm-sys MSVC patch: {0}" -f $patchFile)
+    }
+
+    $commit = $Pin['rust_webm_commit']
+    if ([string]::IsNullOrWhiteSpace($commit)) { $commit = 'd2c4d3ac133c7b0e4c0f656da710b48391981e64' }
+
+    Push-Location $RustDeskRoot
+    try {
+        Write-Host 'cargo fetch --locked (populate rust-webm git checkout for MSVC patch)...'
+        cargo fetch --locked
+        if ($LASTEXITCODE -ne 0) {
+            throw ("cargo fetch --locked failed with code {0}" -f $LASTEXITCODE)
+        }
+    } finally {
+        Pop-Location
+    }
+
+    $cargoHome = Get-CargoHomePath
+    $checkouts = Join-Path $cargoHome 'git\checkouts'
+    if (-not (Test-Path -LiteralPath $checkouts)) {
+        throw ("Cargo git checkouts not found at {0}. Is Rust/cargo installed?" -f $checkouts)
+    }
+
+    $patched = 0
+    $candidates = Get-ChildItem -LiteralPath $checkouts -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'rust-webm-*' }
+
+    foreach ($checkout in $candidates) {
+        $buildRsFiles = Get-ChildItem -LiteralPath $checkout.FullName -Recurse -Filter 'build.rs' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '[\\/]src[\\/]sys[\\/]build\.rs$' }
+        foreach ($buildRs in $buildRsFiles) {
+            if (-not (Test-WebmSysBuildNeedsMsvcPatch $buildRs.FullName)) {
+                Write-Host ('webm-sys build.rs already patched: {0}' -f $buildRs.FullName)
+                $patched++
+                continue
+            }
+            # Prefer checkouts that look like the locked rev when .git HEAD is readable.
+            $gitDir = Join-Path $buildRs.Directory.Parent.Parent.FullName '.git'
+            Copy-Item -LiteralPath $patchFile -Destination $buildRs.FullName -Force
+            Write-Host ('Patched webm-sys build.rs for MSVC cl: {0}' -f $buildRs.FullName)
+            $patched++
+            if (Test-Path -LiteralPath $gitDir) {
+                try {
+                    $head = (git -C (Split-Path -Parent $gitDir) rev-parse HEAD 2>$null).Trim()
+                    if ($head -and ($head -eq $commit)) {
+                        Write-Host ('  (matches pinned rust_webm_commit {0})' -f $commit)
+                    }
+                } catch { }
+            }
+        }
+    }
+
+    if ($patched -lt 1) {
+        throw @"
+webm-sys build.rs not found under $checkouts\rust-webm-*.
+
+Expected Cargo to fetch git+https://github.com/rustdesk-org/rust-webm#$commit
+from RustDesk Cargo.lock. Check network access to GitHub, then re-run.
+"@
+    }
+    Write-Host ('webm-sys MSVC patch applied to {0} build.rs file(s); using MSVC cl.exe (not clang-cl).' -f $patched)
 }
 
 if (-not (Test-Path -LiteralPath $PinFile)) { throw "Missing $PinFile" }
@@ -416,9 +488,11 @@ if ($SkipBuild) {
 
 # Prefer MSVC link over Git\usr\bin\link (GNU) before cargo/flutter build.
 Assert-MsvcLinkerReady
-# RustDesk Windows requires vcpkg + LLVM/clang-cl (webm-sys GCC flags break cl.exe).
 Assert-VcpkgRootReady
-Assert-ClangClReady
+# LLVM libclang for bindgen only — do not force CC/CXX=clang-cl.
+Assert-LibClangReady
+# Patch webm-sys so MSVC cl.exe accepts the build (no global clang-cl).
+Ensure-WebmSysMsvcPatch -RustDeskRoot $repo -Pin $pin
 
 Push-Location $repo
 try {
