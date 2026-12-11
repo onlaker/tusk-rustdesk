@@ -363,8 +363,10 @@ RustDesk Windows builds need vcpkg (official docs / CI). Example:
   git clone https://github.com/microsoft/vcpkg C:\vcpkg
   C:\vcpkg\bootstrap-vcpkg.bat
   setx VCPKG_ROOT C:\vcpkg
-  # new shell, then:
+  # new shell, then (README minimum):
   %VCPKG_ROOT%\vcpkg install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static
+  # Or from the rustdesk checkout (matches CI / vcpkg.json, includes ffmpeg for --hwcodec):
+  #   %VCPKG_ROOT%\vcpkg install --triplet x64-windows-static --x-install-root=%VCPKG_ROOT%\installed
 
 Then re-run Build-Tuskdesk.ps1 from a shell where VCPKG_ROOT is set.
 '@
@@ -374,6 +376,90 @@ Then re-run Build-Tuskdesk.ps1 from a shell where VCPKG_ROOT is set.
         throw ("VCPKG_ROOT={0} but vcpkg.exe not found. Point VCPKG_ROOT at a bootstrapped vcpkg tree." -f $root)
     }
     Write-Host ('Using VCPKG_ROOT: {0}' -f $root)
+
+    # Soft check: classic static libs (README). Missing → clear early error instead of late linker fail.
+    $libDir = Join-Path $root 'installed\x64-windows-static\lib'
+    $need = @('vpx.lib', 'yuv.lib', 'opus.lib', 'aom.lib')
+    $missing = @()
+    if (Test-Path -LiteralPath $libDir) {
+        foreach ($n in $need) {
+            $hit = Get-ChildItem -LiteralPath $libDir -Filter $n -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            if (-not $hit) {
+                # some ports use lib-prefixed names
+                $alt = Get-ChildItem -LiteralPath $libDir -Filter ("lib" + $n) -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                if (-not $alt) { $missing += $n }
+            }
+        }
+    } else {
+        $missing = $need
+    }
+    if ($missing.Count -gt 0) {
+        throw ("VCPKG static libs missing under {0}: {1}`nInstall:`n  {2} install libvpx:x64-windows-static libyuv:x64-windows-static opus:x64-windows-static aom:x64-windows-static" -f $libDir, ($missing -join ', '), $vcpkgExe)
+    }
+    Write-Host ('VCPKG x64-windows-static libs OK: {0}' -f $libDir)
+}
+
+function Assert-RustCargoReady {
+    Ensure-CargoBinOnPath
+    $rustc = Get-Command rustc -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cargo = Get-Command cargo -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $rustc -or -not $cargo) {
+        throw @'
+Rust toolchain not found (need rustc + cargo on PATH).
+
+Install from https://rustup.rs (MSVC host: x86_64-pc-windows-msvc).
+RustDesk 1.5.4 Windows CI uses rustc 1.75; Flutter path often works on newer stable.
+Then open a new shell and re-run Build-Tuskdesk.ps1.
+'@
+    }
+    $ver = (& rustc --version 2>&1 | Out-String).Trim()
+    Write-Host ('Using Rust: {0}' -f $ver)
+}
+
+function Assert-PythonReady {
+    # Windows Python often installs `python.exe` only; build.py is invoked as python3 in CI.
+    $script:PythonCmd = $null
+    foreach ($name in @('python3', 'python', 'py')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cmd) { continue }
+        try {
+            if ($name -eq 'py') {
+                $out = & $name -3 --version 2>&1 | Out-String
+                if ($LASTEXITCODE -eq 0 -or $out -match 'Python 3') {
+                    $script:PythonCmd = @($name, '-3')
+                    Write-Host ('Using Python: {0} -3 ({1})' -f $name, $out.Trim())
+                    return
+                }
+            } else {
+                $out = & $name --version 2>&1 | Out-String
+                if ($out -match 'Python 3') {
+                    $script:PythonCmd = @($name)
+                    Write-Host ('Using Python: {0} ({1})' -f $name, $out.Trim())
+                    return
+                }
+            }
+        } catch { }
+    }
+    throw @'
+Python 3 not found on PATH (required for build.py and portable packer).
+
+Install Python 3 from https://www.python.org/downloads/ (tick "Add python.exe to PATH")
+or `winget install Python.Python.3.12`, then confirm:
+  python --version
+  # or: python3 --version
+Also needed later: pip install brotli (libs/portable/requirements.txt).
+'@
+}
+
+function Invoke-RepoPython {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$PythonArgs)
+    if (-not $script:PythonCmd -or $script:PythonCmd.Count -lt 1) {
+        Assert-PythonReady
+    }
+    & $script:PythonCmd[0] @($script:PythonCmd | Select-Object -Skip 1) @PythonArgs
+    return $LASTEXITCODE
 }
 
 function Clear-ForcedClangClCompilerEnv {
@@ -720,6 +806,8 @@ if ($SkipBuild) {
 
 # Prefer MSVC link over Git\usr\bin\link (GNU) before cargo/flutter build.
 Assert-MsvcLinkerReady
+Assert-RustCargoReady
+Assert-PythonReady
 Assert-VcpkgRootReady
 # LLVM libclang for bindgen only — do not force CC/CXX=clang-cl.
 Assert-LibClangReady
@@ -731,9 +819,9 @@ Ensure-FlutterRustBridgeGenerated -RustDeskRoot $repo -Pin $pin
 Push-Location $repo
 try {
     # Official Windows flutter build entry used by RustDesk CI / docs.
-    python3 build.py --flutter --portable
-    if ($LASTEXITCODE -ne 0) {
-        throw ('rustdesk build.py failed with code {0}' -f $LASTEXITCODE)
+    $code = Invoke-RepoPython build.py --flutter --portable
+    if ($code -ne 0) {
+        throw ('rustdesk build.py failed with code {0}' -f $code)
     }
 } finally {
     Pop-Location
