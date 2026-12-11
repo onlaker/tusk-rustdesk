@@ -16,6 +16,11 @@ hbb_common_commit=4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae
 rust_webm_repo=https://github.com/rustdesk-org/rust-webm
 rust_webm_commit=d2c4d3ac133c7b0e4c0f656da710b48391981e64
 
+# flutter_rust_bridge_codegen pins from rustdesk 1.5.4 .github/workflows/bridge.yml
+# (Cargo.toml: flutter_rust_bridge = "=1.80"). Do not float — wrong version breaks FFI.
+flutter_rust_bridge_codegen_version=1.80.1
+cargo_expand_version=1.0.95
+
 # Protocol / RustDesk version string stays upstream (must not become 0.2.0).
 upstream_version=1.5.4
 

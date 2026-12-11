@@ -42,19 +42,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskd
 
 | Требование | Зачем |
 | --- | --- |
-| Flutter + Rust | `build.py --flutter --portable` |
+| Flutter + Rust | `build.py --flutter --portable` (Flutter ~3.24.5 как CI x64) |
 | VS C++ / MSVC `cl.exe` + `link.exe` | C/C++ crates + линковка (не Git GNU `link`) |
 | `VCPKG_ROOT` + static libs | libvpx/libyuv/opus/aom |
 | **LLVM `LIBCLANG_PATH` (libclang.dll)** | bindgen; **не** форсим `CC=clang-cl` |
+| **`flutter_rust_bridge_codegen` 1.80.1** | генерит gitignored `src/bridge_generated.rs` (как `bridge.yml`) |
 
 `webm-sys` (rustdesk-org/rust-webm) в upstream всегда передаёт `-fno-rtti -std=gnu++11 -fno-exceptions` → `cl.exe` D9002.  
 Скрипт после `cargo fetch --locked` **патчит** `build.rs` в Cargo git checkout (`patches/webm-sys-build.rs`), чтобы `cl.exe` собирал webm-sys без смены lockfile. Глобальный `CC=clang-cl` ломает `dylib_virtual_display` (`IddController.c`, format-security) — его **не** выставляем.
 
 Перед `build.py` скрипт:
-1. грузит `vcvars64`/`VsDevCmd`, проверяет MSVC `link`;
+1. грузит `vcvars64`/`VsDevCmd`, проверяет MSVC `link` (новейший toolset);
 2. проверяет `VCPKG_ROOT`;
 3. выставляет `LIBCLANG_PATH`, **сбрасывает** принудительный `CC`/`CXX`=clang-cl;
-4. `cargo fetch --locked` + патч webm-sys `build.rs` под MSVC `cl`.
+4. `cargo fetch --locked` + патч webm-sys `build.rs` под MSVC `cl`;
+5. ставит при необходимости `cargo-expand` **1.0.95** и `flutter_rust_bridge_codegen` **1.80.1** (`--features uuid`), делает `flutter pub get`, затем codegen → `src/bridge_generated.rs` (иначе E0583 / IntoIntoDart).
 
 LLVM (bindgen, как CI):
 ```powershell

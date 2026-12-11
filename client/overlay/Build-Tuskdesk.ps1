@@ -517,6 +517,136 @@ from RustDesk Cargo.lock. Check network access to GitHub, then re-run.
     Write-Host ('webm-sys MSVC patch applied to {0} build.rs file(s); using MSVC cl.exe (not clang-cl).' -f $patched)
 }
 
+function Ensure-CargoBinOnPath {
+    $cargoBin = Join-Path (Get-CargoHomePath) 'bin'
+    if (Test-Path -LiteralPath $cargoBin) {
+        if ($env:Path -notlike ("*{0}*" -f $cargoBin)) {
+            $env:Path = $cargoBin + ';' + $env:Path
+        }
+    }
+}
+
+function Test-CommandVersionContains([string]$Command, [string]$Expected) {
+    $cmd = Get-Command $Command -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { return $false }
+    try {
+        $out = & $Command --version 2>&1 | Out-String
+    } catch {
+        return $false
+    }
+    return ($out -match [regex]::Escape($Expected))
+}
+
+function Install-PinnedCargoTool([string]$Package, [string]$Version, [string]$Features = '') {
+    # Match rustdesk 1.5.4 bridge.yml: cargo install ... --version X --locked [--features ...]
+    $args = @('install', $Package, '--version', $Version, '--locked', '--force')
+    if (-not [string]::IsNullOrWhiteSpace($Features)) {
+        $args += @('--features', $Features)
+    }
+    Write-Host ('cargo install {0} --version {1} --locked{2}' -f $Package, $Version, $(if ($Features) { " --features $Features" } else { '' }))
+    & cargo @args
+    if ($LASTEXITCODE -ne 0) {
+        throw ("cargo install {0}@{1} failed with code {2}" -f $Package, $Version, $LASTEXITCODE)
+    }
+}
+
+function Ensure-FlutterRustBridgeGenerated([string]$RustDeskRoot, [hashtable]$Pin) {
+    # Official RustDesk Windows CI restores bridge_generated*.rs from the generate-bridge job
+    # (bridge.yml). Those files are gitignored — a plain clone + build.py fails with E0583
+    # "file not found for module bridge_generated" and cascading IntoIntoDart errors.
+    # Local builds must run flutter_rust_bridge_codegen at the pinned 1.80.1 (crate =1.80).
+    $frbVer = $Pin['flutter_rust_bridge_codegen_version']
+    if ([string]::IsNullOrWhiteSpace($frbVer)) { $frbVer = '1.80.1' }
+    $expandVer = $Pin['cargo_expand_version']
+    if ([string]::IsNullOrWhiteSpace($expandVer)) { $expandVer = '1.0.95' }
+
+    $bridgeRs = Join-Path $RustDeskRoot 'src\bridge_generated.rs'
+    $bridgeIo = Join-Path $RustDeskRoot 'src\bridge_generated.io.rs'
+    $dartOut = Join-Path $RustDeskRoot 'flutter\lib\generated_bridge.dart'
+    $ffiIn = Join-Path $RustDeskRoot 'src\flutter_ffi.rs'
+    if (-not (Test-Path -LiteralPath $ffiIn)) {
+        throw ("Missing flutter FFI input (needed for bridge codegen): {0}" -f $ffiIn)
+    }
+
+    Ensure-CargoBinOnPath
+
+    $flutter = Get-Command flutter -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $flutter) {
+        throw @'
+flutter not found on PATH (required for flutter pub get + Windows Flutter build).
+
+Install Flutter (RustDesk 1.5.4 CI uses ~3.24.5 for Windows x64) and ensure
+`flutter` is on PATH, then re-run Build-Tuskdesk.ps1.
+'@
+    }
+    Write-Host ('Using Flutter: {0}' -f $flutter.Source)
+
+    # rustfmt is required by flutter_rust_bridge_codegen.
+    rustup component add rustfmt 2>$null | Out-Null
+
+    if (-not (Test-CommandVersionContains 'cargo-expand' $expandVer)) {
+        Install-PinnedCargoTool -Package 'cargo-expand' -Version $expandVer
+    } else {
+        Write-Host ("cargo-expand {0} already present" -f $expandVer)
+    }
+
+    if (-not (Test-CommandVersionContains 'flutter_rust_bridge_codegen' $frbVer)) {
+        # bridge.yml: --features "uuid" --locked --version 1.80.1
+        Install-PinnedCargoTool -Package 'flutter_rust_bridge_codegen' -Version $frbVer -Features 'uuid'
+    } else {
+        Write-Host ("flutter_rust_bridge_codegen {0} already present" -f $frbVer)
+    }
+
+    $codegen = Get-Command flutter_rust_bridge_codegen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $codegen) {
+        throw 'flutter_rust_bridge_codegen not found on PATH after install (check %USERPROFILE%\.cargo\bin).'
+    }
+
+    $flutterDir = Join-Path $RustDeskRoot 'flutter'
+    Push-Location $flutterDir
+    try {
+        Write-Host 'flutter pub get (bridge deps)...'
+        flutter pub get
+        if ($LASTEXITCODE -ne 0) {
+            throw ("flutter pub get failed with code {0}" -f $LASTEXITCODE)
+        }
+    } finally {
+        Pop-Location
+    }
+
+    # Same argv as rustdesk/.github/workflows/bridge.yml "Run flutter rust bridge".
+    $cHeader = Join-Path $RustDeskRoot 'flutter\macos\Runner\bridge_generated.h'
+    $cHeaderDir = Split-Path -Parent $cHeader
+    if (-not (Test-Path -LiteralPath $cHeaderDir)) {
+        New-Item -ItemType Directory -Force -Path $cHeaderDir | Out-Null
+    }
+
+    Write-Host ('Running flutter_rust_bridge_codegen {0} (official RustDesk 1.5.4 bridge.yml)...' -f $frbVer)
+    Push-Location $RustDeskRoot
+    try {
+        & flutter_rust_bridge_codegen `
+            --rust-input ./src/flutter_ffi.rs `
+            --dart-output ./flutter/lib/generated_bridge.dart `
+            --c-output ./flutter/macos/Runner/bridge_generated.h
+        if ($LASTEXITCODE -ne 0) {
+            throw ("flutter_rust_bridge_codegen failed with code {0}" -f $LASTEXITCODE)
+        }
+        $iosHeaderDir = Join-Path $RustDeskRoot 'flutter\ios\Runner'
+        if ((Test-Path -LiteralPath $cHeader) -and (Test-Path -LiteralPath $iosHeaderDir)) {
+            Copy-Item -LiteralPath $cHeader -Destination (Join-Path $iosHeaderDir 'bridge_generated.h') -Force
+        }
+    } finally {
+        Pop-Location
+    }
+
+    foreach ($f in @($bridgeRs, $bridgeIo, $dartOut)) {
+        if (-not (Test-Path -LiteralPath $f)) {
+            throw ("Bridge codegen finished but missing expected file: {0}" -f $f)
+        }
+    }
+    Write-Host ('Flutter Rust bridge ready: {0}' -f $bridgeRs)
+}
+
 if (-not (Test-Path -LiteralPath $PinFile)) { throw "Missing $PinFile" }
 if (-not (Test-Path -LiteralPath $Apply)) { throw "Missing $Apply" }
 $pin = Get-PinMap $PinFile
@@ -595,6 +725,8 @@ Assert-VcpkgRootReady
 Assert-LibClangReady
 # Patch webm-sys so MSVC cl.exe accepts the build (no global clang-cl).
 Ensure-WebmSysMsvcPatch -RustDeskRoot $repo -Pin $pin
+# bridge_generated.rs is gitignored; CI uploads it as an artifact. Generate locally first.
+Ensure-FlutterRustBridgeGenerated -RustDeskRoot $repo -Pin $pin
 
 Push-Location $repo
 try {
