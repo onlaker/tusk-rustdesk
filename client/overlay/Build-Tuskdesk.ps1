@@ -612,6 +612,62 @@ function Ensure-CargoBinOnPath {
     }
 }
 
+function Ensure-WindowsGitOnPath {
+    # Prefer official Git for Windows over Hermes/portable git. Pub's local
+    # `git clone` of cached packages needs git-upload-pack on PATH; some
+    # alternate Git installs break that (exit 128 / "command not found").
+    $candidates = @(
+        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd'),
+        'C:\Program Files\Git\cmd',
+        'C:\Program Files (x86)\Git\cmd'
+    )
+    $gitCmd = $null
+    foreach ($dir in $candidates) {
+        if (Test-Path -LiteralPath (Join-Path $dir 'git.exe')) {
+            $gitCmd = $dir
+            break
+        }
+    }
+    if (-not $gitCmd) {
+        Write-Host 'Git for Windows not found under LocalAppData/Program Files; using PATH git as-is.'
+        return
+    }
+
+    $root = Split-Path -Parent $gitCmd
+    $prepend = @($gitCmd)
+    foreach ($extra in @('bin', 'mingw64\bin', 'usr\bin')) {
+        $p = Join-Path $root $extra
+        if (Test-Path -LiteralPath $p) { $prepend += $p }
+    }
+
+    $parts = @($env:Path -split ';' | Where-Object { $_ -and ($_ -notmatch '(?i)[\\/]Git[\\/](cmd|bin|mingw64|usr)') -and ($_ -notmatch '(?i)hermes[\\/]git') })
+    $env:Path = ($prepend + $parts) -join ';'
+    $git = Get-Command git -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) {
+        Write-Host ('Using Git: {0}' -f $git.Source)
+    }
+}
+
+function Ensure-AsciiPubCache([string]$WorkRoot) {
+    # Default Pub cache lives under %LOCALAPPDATA%\Pub\Cache. On profiles with
+    # non-ASCII usernames, flutter pub get can fail cloning cached git deps
+    # (mojibake path / git-upload-pack). Prefer an ASCII cache under the build root.
+    $desired = $env:PUB_CACHE
+    if ([string]::IsNullOrWhiteSpace($desired) -or -not (Test-SafeBuildPath $desired)) {
+        if (-not [string]::IsNullOrWhiteSpace($WorkRoot) -and (Test-SafeBuildPath $WorkRoot)) {
+            $desired = Join-Path $WorkRoot 'pub-cache'
+        } else {
+            $desired = 'C:\tuskdesk-build\pub-cache'
+        }
+    }
+    if (-not (Test-SafeBuildPath $desired)) {
+        throw ("PUB_CACHE must be an ASCII path without spaces (got '{0}'). Set `$env:PUB_CACHE=C:\tuskdesk-build\pub-cache" -f $desired)
+    }
+    New-Item -ItemType Directory -Force -Path $desired | Out-Null
+    $env:PUB_CACHE = $desired
+    Write-Host ('PUB_CACHE: {0}' -f $env:PUB_CACHE)
+}
+
 function Test-CommandVersionContains([string]$Command, [string]$Expected) {
     $cmd = Get-Command $Command -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $cmd) { return $false }
@@ -768,6 +824,10 @@ if (-not (Test-SafeBuildPath $WorkRoot)) {
 
 New-Item -ItemType Directory -Force -Path $WorkRoot | Out-Null
 $repo = Join-Path $WorkRoot 'rustdesk'
+
+# Real Git for Windows + ASCII PUB_CACHE before any git/flutter pub work.
+Ensure-WindowsGitOnPath
+Ensure-AsciiPubCache -WorkRoot $WorkRoot
 
 if (-not $SkipClone) {
     if (Test-Path -LiteralPath (Join-Path $repo '.git')) {
