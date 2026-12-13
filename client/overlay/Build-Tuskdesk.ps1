@@ -890,6 +890,20 @@ if (-not $SkipClone) {
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
 if ($LASTEXITCODE -ne 0) { throw "Apply-Overlay failed: $LASTEXITCODE" }
 
+# Upstream build.py copies target/release/deps/dylib_virtual_display.dll, but cargo
+# emits the DLL at target/release/dylib_virtual_display.dll (no deps\).
+$buildPy = Join-Path $repo 'build.py'
+if (Test-Path -LiteralPath $buildPy) {
+    $bpText = [System.IO.File]::ReadAllText($buildPy)
+    $bpFixed = $bpText.Replace(
+        "target/release/deps/dylib_virtual_display.dll",
+        "target/release/dylib_virtual_display.dll")
+    if ($bpFixed -ne $bpText) {
+        [System.IO.File]::WriteAllText($buildPy, $bpFixed)
+        Write-Host 'Patched build.py dylib_virtual_display.dll path (release/ not release/deps/).'
+    }
+}
+
 $commonHead = (git -C (Join-Path $repo 'libs\hbb_common') rev-parse HEAD).Trim()
 if ($commonHead -ne $pin.hbb_common_commit) {
     Write-Warning ('hbb_common HEAD={0} pin={1} - check submodule pin' -f $commonHead, $pin.hbb_common_commit)
