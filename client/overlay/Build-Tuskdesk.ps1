@@ -516,6 +516,20 @@ webm-sys GCC flags are stripped via an overlay patch (see patches/webm-sys-build
     }
     $env:LIBCLANG_PATH = $libclangDir
     Write-Host ('LIBCLANG_PATH: {0}' -f $env:LIBCLANG_PATH)
+
+    # flutter_rust_bridge → ffigen looks for bin\libclang.dll under llvm-path / LLVM_PATH
+    # (defaults include C:\Program Files\LLVM). Point LLVM_PATH at the LLVM root.
+    $llvmRoot = $libclangDir
+    if ((Split-Path -Leaf $libclangDir) -eq 'bin') {
+        $llvmRoot = Split-Path -Parent $libclangDir
+    }
+    if (-not $env:LLVM_PATH) {
+        $env:LLVM_PATH = $llvmRoot
+    }
+    if ($env:Path -notlike ("*{0}*" -f $libclangDir)) {
+        $env:Path = $libclangDir + ';' + $env:Path
+    }
+    Write-Host ('LLVM_PATH: {0}' -f $env:LLVM_PATH)
     Write-Host 'C/C++ compiler: MSVC cl.exe (CC/CXX not forced to clang-cl)'
 }
 
