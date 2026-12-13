@@ -668,7 +668,14 @@ Install Flutter (RustDesk 1.5.4 CI uses ~3.24.5 for Windows x64) and ensure
     Write-Host ('Using Flutter: {0}' -f $flutter.Source)
 
     # rustfmt is required by flutter_rust_bridge_codegen.
-    rustup component add rustfmt 2>$null | Out-Null
+    # rustup writes "info:" to stderr; with $ErrorActionPreference=Stop that becomes terminating.
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & rustup component add rustfmt 2>&1 | Out-Null
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
 
     if (-not (Test-CommandVersionContains 'cargo-expand' $expandVer)) {
         Install-PinnedCargoTool -Package 'cargo-expand' -Version $expandVer
