@@ -107,6 +107,11 @@ Replace-Once $cargo 'ProductName = "RustDesk"' 'ProductName = "Tuskdesk"' 'winre
 Replace-Once $cargo 'FileDescription = "RustDesk Remote Desktop"' 'FileDescription = "Tuskdesk Remote Desktop"' 'winres FileDescription'
 Replace-Once $cargo 'name = "RustDesk"' 'name = "Tuskdesk"' 'bundle name'
 
+# Flutter Windows on-disk EXE must match APP_NAME (install shortcuts/registry use Tuskdesk.exe).
+$flutterWinCmake = Join-Path $root 'flutter\windows\CMakeLists.txt'
+if (-not (Test-Path -LiteralPath $flutterWinCmake)) { throw "Expected file missing: $flutterWinCmake" }
+Replace-Once $flutterWinCmake 'set(BINARY_NAME "rustdesk")' 'set(BINARY_NAME "Tuskdesk")' 'Flutter BINARY_NAME'
+
 Replace-Once $configRs `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("Tuskdesk".to_owned());' `
@@ -163,6 +168,55 @@ if ($winText -notmatch 'TUSKDESK_PRODUCT_VERSION') {
         'crate::TUSKDESK_PRODUCT_VERSION.replace("-", ".")')
     if ($winText2 -eq $winText) { throw 'DisplayVersion VERSION.replace sites not found in windows.rs' }
     [System.IO.File]::WriteAllText($windowsRs, $winText2, $utf8)
+}
+
+# install_me must rename the Flutter runner (rustdesk.exe / Tuskdesk.exe mismatch) after XCOPY,
+# same as update_me. Without this, Program Files\Tuskdesk has rustdesk.exe but shortcuts
+# and UninstallString point at Tuskdesk.exe.
+$winText = [System.IO.File]::ReadAllText($windowsRs, $utf8)
+if ($winText -notmatch '\{copy_exe\}\r?\n\{rename_exe\}\r?\nreg add \{subkey\} /f\r?\nreg add \{subkey\} /f /v DisplayIcon') {
+    $winOld = @'
+{copy_exe}
+reg add {subkey} /f
+reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
+'@
+    $winNew = @'
+{copy_exe}
+{rename_exe}
+reg add {subkey} /f
+reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
+'@
+    Replace-Once $windowsRs $winOld $winNew 'install_me rename_exe after copy'
+    $winOld2 = @'
+        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        import_config = get_import_config(&exe),
+    );
+    run_cmds(
+        InstallCommands {
+            script: cmds,
+            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+        },
+        debug,
+        "install",
+    )?;
+'@
+    $winNew2 = @'
+        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        rename_exe = rename_exe_cmd(&src_exe, &path)?,
+        import_config = get_import_config(&exe),
+    );
+    run_cmds(
+        InstallCommands {
+            script: cmds,
+            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+        },
+        debug,
+        "install",
+    )?;
+'@
+    Replace-Once $windowsRs $winOld2 $winNew2 'install_me rename_exe_cmd arg'
+} else {
+    Write-Host 'skip already applied: install_me rename_exe'
 }
 
 $buildText = [System.IO.File]::ReadAllText($buildRs, $utf8)

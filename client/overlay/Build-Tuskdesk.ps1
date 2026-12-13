@@ -892,15 +892,19 @@ if ($LASTEXITCODE -ne 0) { throw "Apply-Overlay failed: $LASTEXITCODE" }
 
 # Upstream build.py copies target/release/deps/dylib_virtual_display.dll, but cargo
 # emits the DLL at target/release/dylib_virtual_display.dll (no deps\).
+# Also point portable packer at Tuskdesk.exe after Flutter BINARY_NAME rename.
 $buildPy = Join-Path $repo 'build.py'
 if (Test-Path -LiteralPath $buildPy) {
     $bpText = [System.IO.File]::ReadAllText($buildPy)
     $bpFixed = $bpText.Replace(
         "target/release/deps/dylib_virtual_display.dll",
         "target/release/dylib_virtual_display.dll")
+    $bpFixed = $bpFixed.Replace(
+        "flutter_build_dir_2}/rustdesk.exe",
+        "flutter_build_dir_2}/Tuskdesk.exe")
     if ($bpFixed -ne $bpText) {
         [System.IO.File]::WriteAllText($buildPy, $bpFixed)
-        Write-Host 'Patched build.py dylib_virtual_display.dll path (release/ not release/deps/).'
+        Write-Host 'Patched build.py dylib path + portable -e Tuskdesk.exe.'
     }
 }
 
@@ -943,7 +947,9 @@ $outName = 'tuskdesk-{0}-x86_64.exe' -f $pin.product_version
 $out = Join-Path $vendor $outName
 
 $candidates = @(
+    (Join-Path $repo ('rustdesk-{0}-install.exe' -f $pin.upstream_version)),
     (Join-Path $repo ('rustdesk-{0}-x86_64.exe' -f $pin.upstream_version)),
+    (Join-Path $repo 'flutter\build\windows\x64\runner\Release\Tuskdesk.exe'),
     (Join-Path $repo 'flutter\build\windows\x64\runner\Release\rustdesk.exe')
 )
 # Prefer generated portable/installer artifacts from build.py output dirs.
