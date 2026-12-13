@@ -1,13 +1,18 @@
 # Tuskdesk brand assets
 
-Navy/white identity for Tuskdesk 0.2.0 (product), derived from TuskRobots T-mark.
+Navy/blue product identity for Tuskdesk 0.2.0 (UI product). App mark is a soft-industrial **tusk + remote-desk** glyph — not the company wordmark and not the old letter-T mini mark.
 
 | File | Use |
 | --- | --- |
-| `icon.svg` / `icon.png` / `icon.ico` | App + Windows resources |
-| `32x32.png` … `icon-1024.png` | Size pack for `res/` and Tauri |
-| `tray-icon.ico` | System tray |
-| `wordmark-navy.png` / `wordmark-white.png` | Installer chrome (optional) |
-| `palette.json` | Theme tokens (`navy` `#033988`) |
+| `icon.svg` / `icon.png` / `icon.ico` | App + Windows resources (ICO embeds 16/32/48/256) |
+| `16x16.png` … `icon-1024.png` / `48x48.png` | Size pack for `res/` and previews |
+| `tray-icon.ico` / `tray-32.png` | System tray |
+| `wordmark-navy.png` / `wordmark-white.png` | Installer chrome only (optional) |
+| `palette.json` | Theme tokens (`navy` `#033988`, accent `#2F6FED`) |
 
-`Apply-Overlay.ps1` copies these into the pinned RustDesk tree. Do not change locked server/key behaviour here.
+`Apply-Overlay.ps1` copies `icon.ico` into:
+
+- `res/icon.ico` (winres / EXE resource)
+- `flutter/windows/runner/resources/app_icon.ico` (Flutter window + taskbar via `Runner.rc` `IDI_APP_ICON`)
+
+Do not change locked server/key behaviour here.

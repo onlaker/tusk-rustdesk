@@ -18,7 +18,7 @@
 4. Auto-update выключен: `APP_NAME != RustDesk` → `is_custom_client()`; плюс `enable-check-update=N` в lock.
 5. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК (баннер navy).
 6. `DisplayVersion` / winres ProductVersion = `0.2.0`.
-7. Visual polish: иконки из `brand/` → `res/` + `flutter/assets/icon.svg`; тема Flutter `MyTheme` navy `#033988`.
+7. Visual polish: иконки из `brand/` → `res/`, `flutter/assets/icon.svg`, и `flutter/windows/runner/resources/app_icon.ico` (taskbar/window); тема Flutter `MyTheme` navy `#033988`.
 
 ## Сборка Windows
 

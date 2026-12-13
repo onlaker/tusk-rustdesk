@@ -234,7 +234,7 @@ res.set_icon("res/icon.ico")
     [System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
 }
 
-# --- Visual polish: icons (app / tray / Flutter asset) ---
+# --- Visual polish: icons (app / tray / Flutter Windows runner) ---
 $res = Join-Path $root 'res'
 Copy-BrandFile 'icon.ico' (Join-Path $res 'icon.ico')
 Copy-BrandFile 'icon.png' (Join-Path $res 'icon.png')
@@ -244,7 +244,9 @@ Copy-BrandFile '64x64.png' (Join-Path $res '64x64.png')
 Copy-BrandFile '128x128.png' (Join-Path $res '128x128.png')
 Copy-BrandFile '128x128@2x.png' (Join-Path $res '128x128@2x.png')
 Copy-BrandFile 'icon.svg' (Join-Path $root 'flutter\assets\icon.svg')
-Write-Host 'brand icons copied into res/ and flutter/assets/'
+# Flutter Windows taskbar/window icon (Runner.rc IDI_APP_ICON).
+Copy-BrandFile 'icon.ico' (Join-Path $root 'flutter\windows\runner\resources\app_icon.ico')
+Write-Host 'brand icons copied into res/, flutter/assets/, and flutter/windows/runner/resources/app_icon.ico'
 
 # --- Visual polish: Flutter theme navy ---
 Replace-Once $themeDart `
