@@ -843,28 +843,19 @@ $repo = Join-Path $WorkRoot 'rustdesk'
 Ensure-WindowsGitOnPath
 Ensure-AsciiPubCache -WorkRoot $WorkRoot
 
-# Portable CMake/Ninja for Flutter Windows when VS "C++ CMake tools" is missing
-# (common on VS 2026 until the workload component is installed via UAC).
+# Portable CMake (>= 4.2) for Flutter Windows / VS 2026 when the VS "C++ CMake
+# tools" component is missing (installer needs UAC). Prefer VS 18 generator.
 $portableCmake = 'C:\tuskdesk-build\cmake\bin\cmake.exe'
-$portableNinja = 'C:\tuskdesk-build\ninja\ninja.exe'
 if (Test-Path -LiteralPath $portableCmake) {
     $cmakeBin = Split-Path -Parent $portableCmake
     if ($env:Path -notlike ("*{0}*" -f $cmakeBin)) {
         $env:Path = $cmakeBin + ';' + $env:Path
     }
     if (-not $env:CMAKE) { $env:CMAKE = $portableCmake }
-    Write-Host ('Portable CMake: {0}' -f $portableCmake)
-}
-if (Test-Path -LiteralPath $portableNinja) {
-    $ninjaBin = Split-Path -Parent $portableNinja
-    if ($env:Path -notlike ("*{0}*" -f $ninjaBin)) {
-        $env:Path = $ninjaBin + ';' + $env:Path
-    }
-    $env:CMAKE_MAKE_PROGRAM = $portableNinja
     if (-not $env:TUSKDESK_CMAKE_GENERATOR) {
-        $env:TUSKDESK_CMAKE_GENERATOR = 'Ninja'
+        $env:TUSKDESK_CMAKE_GENERATOR = 'Visual Studio 18 2026'
     }
-    Write-Host ('Portable Ninja: {0} (Flutter CMake generator={1})' -f $portableNinja, $env:TUSKDESK_CMAKE_GENERATOR)
+    Write-Host ('Portable CMake: {0} (generator={1})' -f $portableCmake, $env:TUSKDESK_CMAKE_GENERATOR)
 }
 
 if (-not $SkipClone) {
