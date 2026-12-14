@@ -244,9 +244,13 @@ Copy-BrandFile '64x64.png' (Join-Path $res '64x64.png')
 Copy-BrandFile '128x128.png' (Join-Path $res '128x128.png')
 Copy-BrandFile '128x128@2x.png' (Join-Path $res '128x128@2x.png')
 Copy-BrandFile 'icon.svg' (Join-Path $root 'flutter\assets\icon.svg')
+# In-app chrome (loadIcon prefers PNG, falls back to SVG).
+Copy-BrandFile 'icon.png' (Join-Path $root 'flutter\assets\icon.png')
+# Win32 LoadCustomIcon() prefers data\flutter_assets\assets\icon.ico when present.
+Copy-BrandFile 'icon.ico' (Join-Path $root 'flutter\assets\icon.ico')
 # Flutter Windows taskbar/window icon (Runner.rc IDI_APP_ICON).
 Copy-BrandFile 'icon.ico' (Join-Path $root 'flutter\windows\runner\resources\app_icon.ico')
-Write-Host 'brand icons copied into res/, flutter/assets/, and flutter/windows/runner/resources/app_icon.ico'
+Write-Host 'brand icons copied into res/, flutter/assets/ (png/svg/ico), and flutter/windows/runner/resources/app_icon.ico'
 
 # --- Visual polish: Flutter theme navy ---
 Replace-Once $themeDart `

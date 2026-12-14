@@ -10,9 +10,11 @@ Navy/blue product identity for Tuskdesk 0.2.0 (UI product). App mark is a soft-i
 | `wordmark-navy.png` / `wordmark-white.png` | Installer chrome only (optional) |
 | `palette.json` | Theme tokens (`navy` `#033988`, accent `#2F6FED`) |
 
-`Apply-Overlay.ps1` copies `icon.ico` into:
+`Apply-Overlay.ps1` copies the product mark into:
 
 - `res/icon.ico` (winres / EXE resource)
-- `flutter/windows/runner/resources/app_icon.ico` (Flutter window + taskbar via `Runner.rc` `IDI_APP_ICON`)
+- `flutter/assets/icon.png` + `icon.svg` (in-app `loadIcon`)
+- `flutter/assets/icon.ico` (Win32 `LoadCustomIcon` → `data\flutter_assets\assets\icon.ico`)
+- `flutter/windows/runner/resources/app_icon.ico` (`Runner.rc` `IDI_APP_ICON` taskbar/window fallback)
 
 Do not change locked server/key behaviour here.
