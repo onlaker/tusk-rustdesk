@@ -1,4 +1,4 @@
-# Apply the Tuskdesk overlay onto a checkout of the pinned RustDesk tag.
+﻿# Apply the Tuskdesk overlay onto a checkout of the pinned RustDesk tag.
 #Requires -Version 5.1
 param(
     [Parameter(Mandatory = $true)]
@@ -23,18 +23,30 @@ function Get-PinMap([string]$Path) {
     return $map
 }
 
+function Get-Newline([string]$Text) {
+    if ($Text.Contains("`r`n")) { return "`r`n" }
+    return "`n"
+}
+
+function Convert-Newlines([string]$Text, [string]$Newline) {
+    return $Text.Replace("`r`n", "`n").Replace("`n", $Newline)
+}
+
 function Replace-Once([string]$Path, [string]$Old, [string]$New, [string]$Label) {
     $utf8 = New-Object System.Text.UTF8Encoding $false
     $text = [System.IO.File]::ReadAllText($Path, $utf8)
-    if ($text.Contains($New) -and -not $text.Contains($Old)) {
+    $nl = Get-Newline $text
+    $oldN = Convert-Newlines $Old $nl
+    $newN = Convert-Newlines $New $nl
+    if ($text.Contains($newN) -and -not $text.Contains($oldN)) {
         Write-Host ("skip already applied: {0}" -f $Label)
         return
     }
-    $idx = $text.IndexOf($Old)
+    $idx = $text.IndexOf($oldN)
     if ($idx -lt 0) { throw "Overlay replace failed ($Label): pattern not found in $Path" }
-    $next = $text.IndexOf($Old, $idx + $Old.Length)
+    $next = $text.IndexOf($oldN, $idx + $oldN.Length)
     if ($next -ge 0) { throw "Overlay replace failed ($Label): pattern not unique in $Path" }
-    $text = $text.Remove($idx, $Old.Length).Insert($idx, $New)
+    $text = $text.Remove($idx, $oldN.Length).Insert($idx, $newN)
     [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
@@ -45,9 +57,12 @@ function Ensure-InsertAfter([string]$Path, [string]$Marker, [string]$Insert, [st
         Write-Host ("skip already present: {0}" -f $Label)
         return
     }
-    $idx = $text.IndexOf($Marker)
+    $nl = Get-Newline $text
+    $markerN = Convert-Newlines $Marker $nl
+    $insertN = Convert-Newlines $Insert $nl
+    $idx = $text.IndexOf($markerN)
     if ($idx -lt 0) { throw "Overlay insert failed ($Label): marker not found in $Path" }
-    $text = $text.Insert($idx + $Marker.Length, $Insert)
+    $text = $text.Insert($idx + $markerN.Length, $insertN)
     [System.IO.File]::WriteAllText($Path, $text, $utf8)
 }
 
@@ -92,6 +107,11 @@ Replace-Once $cargo 'ProductName = "RustDesk"' 'ProductName = "Tuskdesk"' 'winre
 Replace-Once $cargo 'FileDescription = "RustDesk Remote Desktop"' 'FileDescription = "Tuskdesk Remote Desktop"' 'winres FileDescription'
 Replace-Once $cargo 'name = "RustDesk"' 'name = "Tuskdesk"' 'bundle name'
 
+# Flutter Windows on-disk EXE must match APP_NAME (install shortcuts/registry use Tuskdesk.exe).
+$flutterWinCmake = Join-Path $root 'flutter\windows\CMakeLists.txt'
+if (-not (Test-Path -LiteralPath $flutterWinCmake)) { throw "Expected file missing: $flutterWinCmake" }
+Replace-Once $flutterWinCmake 'set(BINARY_NAME "rustdesk")' 'set(BINARY_NAME "Tuskdesk")' 'Flutter BINARY_NAME'
+
 Replace-Once $configRs `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("Tuskdesk".to_owned());' `
@@ -104,16 +124,14 @@ Replace-Once $configRs `
 $lockDst = Join-Path $root 'src\tuskdesk_lock.rs'
 Copy-Item -LiteralPath $lockSrc -Destination $lockDst -Force
 
+# Marker is EOL-agnostic via Ensure-InsertAfter (Windows git often checks out CRLF).
 $libInsert = @"
 
 #[allow(dead_code)]
 mod tuskdesk_lock;
 pub use tuskdesk_lock::{about_line, TUSKDESK_PRODUCT_VERSION};
 "@
-Ensure-InsertAfter $libRs "mod version;`npub use version::*;" $libInsert 'mod tuskdesk_lock' 'lib.rs mod (lf)'
-if (-not ([System.IO.File]::ReadAllText($libRs).Contains('mod tuskdesk_lock'))) {
-    Ensure-InsertAfter $libRs "mod version;`r`npub use version::*;" $libInsert.Replace("`n", "`r`n") 'mod tuskdesk_lock' 'lib.rs mod (crlf)'
-}
+Ensure-InsertAfter $libRs "mod version;`npub use version::*;" $libInsert 'mod tuskdesk_lock' 'lib.rs mod'
 
 # End of load_custom_client(): always apply Tuskdesk lock (both call sites).
 $commonOld = @'
@@ -132,10 +150,11 @@ $commonNew = @'
 fn read_custom_client_advanced_settings
 '@
 Replace-Once $commonRs $commonOld $commonNew 'load_tuskdesk_lock at end of load_custom_client'
-# Debug-only early return also needs the lock.
+# Debug-only early return also needs the lock (EOL-agnostic).
 $commonText = [System.IO.File]::ReadAllText($commonRs, $utf8)
-$dbgOld = "read_custom_client(data.trim());`n        return;"
-$dbgNew = "read_custom_client(data.trim());`n        crate::tuskdesk_lock::load_tuskdesk_lock();`n        return;"
+$nlCommon = Get-Newline $commonText
+$dbgOld = Convert-Newlines "read_custom_client(data.trim());`n        return;" $nlCommon
+$dbgNew = Convert-Newlines "read_custom_client(data.trim());`n        crate::tuskdesk_lock::load_tuskdesk_lock();`n        return;" $nlCommon
 if ($commonText.Contains($dbgOld) -and -not $commonText.Contains($dbgNew)) {
     $commonText = $commonText.Replace($dbgOld, $dbgNew)
     [System.IO.File]::WriteAllText($commonRs, $commonText, $utf8)
@@ -149,6 +168,55 @@ if ($winText -notmatch 'TUSKDESK_PRODUCT_VERSION') {
         'crate::TUSKDESK_PRODUCT_VERSION.replace("-", ".")')
     if ($winText2 -eq $winText) { throw 'DisplayVersion VERSION.replace sites not found in windows.rs' }
     [System.IO.File]::WriteAllText($windowsRs, $winText2, $utf8)
+}
+
+# install_me must rename the Flutter runner (rustdesk.exe / Tuskdesk.exe mismatch) after XCOPY,
+# same as update_me. Without this, Program Files\Tuskdesk has rustdesk.exe but shortcuts
+# and UninstallString point at Tuskdesk.exe.
+$winText = [System.IO.File]::ReadAllText($windowsRs, $utf8)
+if ($winText -notmatch '\{copy_exe\}\r?\n\{rename_exe\}\r?\nreg add \{subkey\} /f\r?\nreg add \{subkey\} /f /v DisplayIcon') {
+    $winOld = @'
+{copy_exe}
+reg add {subkey} /f
+reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
+'@
+    $winNew = @'
+{copy_exe}
+{rename_exe}
+reg add {subkey} /f
+reg add {subkey} /f /v DisplayIcon /t REG_SZ /d \"{display_icon}\"
+'@
+    Replace-Once $windowsRs $winOld $winNew 'install_me rename_exe after copy'
+    $winOld2 = @'
+        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        import_config = get_import_config(&exe),
+    );
+    run_cmds(
+        InstallCommands {
+            script: cmds,
+            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+        },
+        debug,
+        "install",
+    )?;
+'@
+    $winNew2 = @'
+        copy_exe = copy_exe_cmd(&src_exe, &exe, &path)?,
+        rename_exe = rename_exe_cmd(&src_exe, &path)?,
+        import_config = get_import_config(&exe),
+    );
+    run_cmds(
+        InstallCommands {
+            script: cmds,
+            files: vec![mk_shortcut_file, uninstall_shortcut_file, tray_shortcut_file],
+        },
+        debug,
+        "install",
+    )?;
+'@
+    Replace-Once $windowsRs $winOld2 $winNew2 'install_me rename_exe_cmd arg'
+} else {
+    Write-Host 'skip already applied: install_me rename_exe'
 }
 
 $buildText = [System.IO.File]::ReadAllText($buildRs, $utf8)
@@ -166,7 +234,7 @@ res.set_icon("res/icon.ico")
     [System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
 }
 
-# --- Visual polish: icons (app / tray / Flutter asset) ---
+# --- Visual polish: icons (app / tray / Flutter Windows runner) ---
 $res = Join-Path $root 'res'
 Copy-BrandFile 'icon.ico' (Join-Path $res 'icon.ico')
 Copy-BrandFile 'icon.png' (Join-Path $res 'icon.png')
@@ -176,7 +244,13 @@ Copy-BrandFile '64x64.png' (Join-Path $res '64x64.png')
 Copy-BrandFile '128x128.png' (Join-Path $res '128x128.png')
 Copy-BrandFile '128x128@2x.png' (Join-Path $res '128x128@2x.png')
 Copy-BrandFile 'icon.svg' (Join-Path $root 'flutter\assets\icon.svg')
-Write-Host 'brand icons copied into res/ and flutter/assets/'
+# In-app chrome (loadIcon prefers PNG, falls back to SVG).
+Copy-BrandFile 'icon.png' (Join-Path $root 'flutter\assets\icon.png')
+# Win32 LoadCustomIcon() prefers data\flutter_assets\assets\icon.ico when present.
+Copy-BrandFile 'icon.ico' (Join-Path $root 'flutter\assets\icon.ico')
+# Flutter Windows taskbar/window icon (Runner.rc IDI_APP_ICON).
+Copy-BrandFile 'icon.ico' (Join-Path $root 'flutter\windows\runner\resources\app_icon.ico')
+Write-Host 'brand icons copied into res/, flutter/assets/ (png/svg/ico), and flutter/windows/runner/resources/app_icon.ico'
 
 # --- Visual polish: Flutter theme navy ---
 Replace-Once $themeDart `
@@ -216,20 +290,21 @@ $lit = @'
 '@
 $aboutNew = @'
               SelectionArea(
-                  child: Text('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')
+                  child: Text('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
-                  child: Text('Если архив недоступен — свяжитесь с ТАСК.')
+                  child: Text('Если архив недоступен - свяжитесь с ТАСК.')
                       .marginSymmetric(vertical: 4.0)),
 '@
 if ($about.Contains($lit)) {
     $about = $about.Replace($lit, $aboutNew)
 } elseif ($about.Contains($lit.Replace("`n", "`r`n"))) {
     $about = $about.Replace($lit.Replace("`n", "`r`n"), $aboutNew.Replace("`n", "`r`n"))
-} elseif ($about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
+} elseif ($about.Contains('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4') -or
+           $about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
     Write-Host 'About dual-version already present'
 } else {
     throw 'About Version block not found for dual-version patch'
@@ -238,7 +313,7 @@ if ($about.Contains($lit)) {
 $about = $about.Replace(
     'Based on RustDesk (AGPL-3.0). Source archive ships next to this installer.',
     'На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
-# Banner: RustDesk blue → Tuskdesk navy.
+# Banner: RustDesk blue -> Tuskdesk navy.
 $about = $about.Replace('Color(0xFF2c8cff)', 'Color(0xFF033988)')
 $about = $about.Replace('Color(0xFF2C8CFF)', 'Color(0xFF033988)')
 [System.IO.File]::WriteAllText($aboutDart, $about, $utf8)

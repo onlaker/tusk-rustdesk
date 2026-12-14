@@ -39,19 +39,30 @@ ss -lntu | grep -E '2111[5-7]'
 
 Человек на площадке запускает EXE и видит окно установщика: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
 
-Сборка на машине с Windows (есть публичный IP VPS, строка из `data/id_ed25519.pub`, ваш ID инженера):
+Сборка на машине с Windows. **`New-TuskSupportClient.ps1` без аргументов не работает**, пока не заполнен `client\tusk-support.client.json` (файл в `.gitignore`; образец рядом). Нужны три значения с вашего VPS:
+
+| Параметр | Откуда |
+| --- | --- |
+| `-ServerIp` | публичный IPv4 VPS (не `127.0.0.1` / `0.0.0.0`) |
+| `-PublicKey` | одна строка из `data\id_ed25519.pub` после `scripts/up.sh` |
+| `-EngineerId` | ваш RustDesk ID инженера (белый список) |
 
 ```powershell
+# из корня репо; подставьте свои значения (в репозитории их нет)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
-  -ServerIp 203.0.113.10 -PublicKey "строка-из-id_ed25519.pub" -EngineerId "ваш-id"
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -EngineerId "<ваш-rustdesk-id>"
 ```
 
-`Build-Tuskdesk.ps1` клонирует pin, накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe` (нужны Flutter/Rust/vcpkg/VS — как у upstream RustDesk).
+Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните `serverIp` / `publicKey` / `engineerId`, и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
-`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld).
+`Build-Tuskdesk.ps1` клонирует pin в **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII-only; не `%LOCALAPPDATA%`), грузит VS x64 env (`vcvars64`), проверяет MSVC `link` (новейший toolset), `VCPKG_ROOT`, **`LIBCLANG_PATH`**, патчит **webm-sys под MSVC `cl`**, генерит **Flutter Rust bridge** (`flutter_rust_bridge_codegen` **1.80.1**, как `bridge.yml`), накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe`. Override: `-WorkRoot` / `$env:TUSKDESK_BUILD_ROOT`.
 
-Те же три поля можно положить в `client\tusk-support.client.json` (образец рядом). Пароль хранится в `C:\ProgramData\Tuskdesk`.
+`webm-sys` upstream всегда шлёт GCC-флаги → D9002 на `cl.exe` (патчим checkout; **не** форсим `CC=clang-cl`). `bridge_generated.rs` в gitignore — без codegen будет E0583. LLVM для **bindgen**; Flutter на PATH. При `link: extra operand` — **x64 Native Tools Command Prompt for VS**.
+
+`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 
 ### Поведение установщика
 
