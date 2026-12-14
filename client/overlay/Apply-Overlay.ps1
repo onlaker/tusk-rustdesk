@@ -112,6 +112,42 @@ $flutterWinCmake = Join-Path $root 'flutter\windows\CMakeLists.txt'
 if (-not (Test-Path -LiteralPath $flutterWinCmake)) { throw "Expected file missing: $flutterWinCmake" }
 Replace-Once $flutterWinCmake 'set(BINARY_NAME "rustdesk")' 'set(BINARY_NAME "Tuskdesk")' 'Flutter BINARY_NAME'
 
+# Flutter runner FileVersionInfo (install.ps1 product detect) comes from Runner.rc, not Cargo winres.
+$flutterRunnerRc = Join-Path $root 'flutter\windows\runner\Runner.rc'
+if (-not (Test-Path -LiteralPath $flutterRunnerRc)) { throw "Expected file missing: $flutterRunnerRc" }
+Replace-Once $flutterRunnerRc `
+    'VALUE "FileDescription", "RustDesk Remote Desktop" "\0"' `
+    'VALUE "FileDescription", "Tuskdesk Remote Desktop" "\0"' `
+    'Flutter Runner.rc FileDescription'
+Replace-Once $flutterRunnerRc `
+    'VALUE "InternalName", "rustdesk" "\0"' `
+    'VALUE "InternalName", "Tuskdesk" "\0"' `
+    'Flutter Runner.rc InternalName'
+Replace-Once $flutterRunnerRc `
+    'VALUE "OriginalFilename", "rustdesk.exe" "\0"' `
+    'VALUE "OriginalFilename", "Tuskdesk.exe" "\0"' `
+    'Flutter Runner.rc OriginalFilename'
+Replace-Once $flutterRunnerRc `
+    'VALUE "ProductName", "RustDesk" "\0"' `
+    'VALUE "ProductName", "Tuskdesk" "\0"' `
+    'Flutter Runner.rc ProductName'
+# Pin product FileVersion/ProductVersion strings to 0.2.0 (FLUTTER_VERSION stays upstream for protocol).
+$rcText = [System.IO.File]::ReadAllText($flutterRunnerRc, $utf8)
+if ($rcText -notmatch 'VALUE "FileVersion", "0\.2\.0"') {
+    $rcOldFv = 'VALUE "FileVersion", VERSION_AS_STRING "\0"'
+    $rcNewFv = 'VALUE "FileVersion", "0.2.0" "\0"'
+    if (-not $rcText.Contains($rcOldFv)) { throw 'Flutter Runner.rc FileVersion VERSION_AS_STRING not found' }
+    $rcText = $rcText.Replace($rcOldFv, $rcNewFv)
+}
+if ($rcText -notmatch 'VALUE "ProductVersion", "0\.2\.0"') {
+    $rcOldPv = 'VALUE "ProductVersion", VERSION_AS_STRING "\0"'
+    $rcNewPv = 'VALUE "ProductVersion", "0.2.0" "\0"'
+    if (-not $rcText.Contains($rcOldPv)) { throw 'Flutter Runner.rc ProductVersion VERSION_AS_STRING not found' }
+    $rcText = $rcText.Replace($rcOldPv, $rcNewPv)
+}
+[System.IO.File]::WriteAllText($flutterRunnerRc, $rcText, $utf8)
+Write-Host 'Flutter Runner.rc product identity set to Tuskdesk 0.2.0'
+
 Replace-Once $configRs `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("Tuskdesk".to_owned());' `
