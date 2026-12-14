@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+use tauri::Manager;
 
 #[derive(Debug, Deserialize)]
 struct ProgressFile {
@@ -52,6 +53,101 @@ fn support_dir() -> PathBuf {
     PathBuf::from(local).join("TuskSupport")
 }
 
+fn read_ui_language() -> String {
+    let Ok(exe) = std::env::current_exe() else {
+        return "ru".to_string();
+    };
+    let Some(dir) = exe.parent() else {
+        return "ru".to_string();
+    };
+    let path = dir.join("tuskdesk-lang.txt");
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return "ru".to_string();
+    };
+    let lang = raw.trim().to_ascii_lowercase();
+    if lang == "en" {
+        "en".to_string()
+    } else {
+        "ru".to_string()
+    }
+}
+
+fn is_en() -> bool {
+    read_ui_language() == "en"
+}
+
+fn msg_exe_path() -> &'static str {
+    if is_en() {
+        "Could not resolve the program path."
+    } else {
+        "Не удалось определить путь к программе."
+    }
+}
+
+fn msg_exe_dir() -> &'static str {
+    if is_en() {
+        "Could not resolve the program folder."
+    } else {
+        "Не удалось определить папку программы."
+    }
+}
+
+fn msg_installer_missing() -> &'static str {
+    if is_en() {
+        "Tusk-Support.exe was not found. Place it next to this program or under client\\dist and try again."
+    } else {
+        "Не найден установщик Tusk-Support.exe. Положите его рядом с этой программой или в папку client\\dist и повторите."
+    }
+}
+
+fn msg_admin_cancelled() -> &'static str {
+    if is_en() {
+        "Administrator approval was cancelled. Install did not start."
+    } else {
+        "Запрос администратора отменён. Установка не началась."
+    }
+}
+
+fn msg_launch_failed() -> &'static str {
+    if is_en() {
+        "Could not start the installer. Try again."
+    } else {
+        "Не удалось запустить установщик. Повторите запуск."
+    }
+}
+
+fn msg_progress_clear() -> &'static str {
+    if is_en() {
+        "Could not clear the previous install progress. Close progress.json and try again."
+    } else {
+        "Не удалось очистить прошлый ход установки. Закройте файл progress.json и повторите."
+    }
+}
+
+fn msg_begin_interrupted() -> &'static str {
+    if is_en() {
+        "Starting install was interrupted. Try again."
+    } else {
+        "Запуск установки прервался. Повторите."
+    }
+}
+
+fn msg_clipboard_open() -> &'static str {
+    if is_en() {
+        "Could not open the clipboard. Select the ID and password manually."
+    } else {
+        "Не удалось открыть буфер обмена. Выделите ID и пароль вручную."
+    }
+}
+
+fn msg_clipboard_copy() -> &'static str {
+    if is_en() {
+        "Could not copy text. Select the ID and password manually."
+    } else {
+        "Не удалось скопировать текст. Выделите ID и пароль вручную."
+    }
+}
+
 fn mtime_ms(path: &Path) -> Option<u64> {
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
@@ -87,10 +183,8 @@ fn blank_to_none(value: Option<String>) -> Option<String> {
 }
 
 fn find_installer() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|_| "Не удалось определить путь к программе.".to_string())?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| "Не удалось определить папку программы.".to_string())?;
+    let exe = std::env::current_exe().map_err(|_| msg_exe_path().to_string())?;
+    let dir = exe.parent().ok_or_else(|| msg_exe_dir().to_string())?;
     let sibling = dir.join("Tusk-Support.exe");
     if sibling.is_file() {
         return Ok(sibling);
@@ -106,19 +200,16 @@ fn find_installer() -> Result<PathBuf, String> {
             None => break,
         }
     }
-    Err(
-        "Не найден установщик Tusk-Support.exe. Положите его рядом с этой программой или в папку client\\dist и повторите."
-            .to_string(),
-    )
+    Err(msg_installer_missing().to_string())
 }
 
 fn map_launch_error(err: windows::core::Error) -> String {
     let code = err.code().0;
     // ERROR_CANCELLED is 1223. The HRESULT form is 0x800704C7.
     if code == 1223 || code == 0x8007_04C7u32 as i32 {
-        return "Запрос администратора отменён. Установка не началась.".to_string();
+        return msg_admin_cancelled().to_string();
     }
-    "Не удалось запустить установщик. Повторите запуск.".to_string()
+    msg_launch_failed().to_string()
 }
 
 fn launch_elevated(path: &Path) -> Result<(), String> {
@@ -162,14 +253,17 @@ fn launch_elevated(path: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_ui_language() -> String {
+    read_ui_language()
+}
+
+#[tauri::command]
 async fn begin_install() -> Result<BeginPayload, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let result_mtime_ms = mtime_ms(&support_dir().join("result.json"));
         let progress = support_dir().join("progress.json");
         if progress.exists() {
-            std::fs::remove_file(&progress).map_err(|_| {
-                "Не удалось очистить прошлый ход установки. Закройте файл progress.json и повторите.".to_string()
-            })?;
+            std::fs::remove_file(&progress).map_err(|_| msg_progress_clear().to_string())?;
         }
         let result_len = std::fs::metadata(support_dir().join("result.json"))
             .ok()
@@ -182,7 +276,7 @@ async fn begin_install() -> Result<BeginPayload, String> {
         })
     })
     .await
-    .map_err(|_| "Запуск установки прервался. Повторите.".to_string())?
+    .map_err(|_| msg_begin_interrupted().to_string())?
 }
 
 #[tauri::command]
@@ -214,18 +308,33 @@ fn poll_status() -> StatusSnap {
 
 #[tauri::command]
 fn copy_text(text: String) -> Result<(), String> {
-    let mut clipboard = arboard::Clipboard::new()
-        .map_err(|_| "Не удалось открыть буфер обмена. Выделите ID и пароль вручную.".to_string())?;
+    let mut clipboard = arboard::Clipboard::new().map_err(|_| msg_clipboard_open().to_string())?;
     clipboard
         .set_text(text)
-        .map_err(|_| "Не удалось скопировать текст. Выделите ID и пароль вручную.".to_string())?;
+        .map_err(|_| msg_clipboard_copy().to_string())?;
     Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![begin_install, poll_status, copy_text])
+        .invoke_handler(tauri::generate_handler![
+            get_ui_language,
+            begin_install,
+            poll_status,
+            copy_text
+        ])
+        .setup(|app| {
+            let title = if is_en() {
+                "Tuskdesk — Support Access"
+            } else {
+                "Tuskdesk — Доступ для ТАСК"
+            };
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_title(title);
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

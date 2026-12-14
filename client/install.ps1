@@ -13,6 +13,115 @@ $ServiceName = 'Tuskdesk'
 $DataDir = 'C:\ProgramData\Tuskdesk'
 $PasswordAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
 $LockFileName = 'tuskdesk-lock.json'
+$UiLanguage = '__LANGUAGE__'
+
+function Resolve-UiLanguage([string]$Raw) {
+    $v = ([string]$Raw).Trim().ToLowerInvariant()
+    if ($v -eq 'en') { return 'en' }
+    return 'ru'
+}
+
+function Get-UiStrings([string]$Lang) {
+    if ($Lang -eq 'en') {
+        return @{
+            ErrorLabel = 'Failed'
+            PasswordCreateFailed = 'Could not create a password.'
+            ProductNotFound = 'Tuskdesk was not found.'
+            OptionWriteFailed = 'Could not save setting {0}'
+            ServiceStarting = 'Starting the {0} service.'
+            ServiceStartFailed = 'The {0} service did not start.'
+            LockMissing = 'Missing {0} next to the script.'
+            LockNoExe = 'Tuskdesk.exe was not found after install - nowhere to place the lock file.'
+            Installing = 'Installing {0} {1}.'
+            MsiConflict = 'An MSI install was detected. This package installs Tuskdesk from EXE and does not replace MSI.'
+            InstallFailedDetail = 'Tuskdesk {0} did not install. {1}'
+            InstallFailed = 'Tuskdesk {0} did not install.'
+            IdRestoreFailed = 'After the update the ID changed and could not be restored.'
+            SettingsMissing = 'Tuskdesk settings file was not found.'
+            PasswordFieldMissing = 'Tuskdesk settings have no password field.'
+            PasswordNotStored = 'The service did not keep the permanent password.'
+            OptionAssertFailed = 'Check for {0} did not match.'
+            StageRights = 'Administrator rights'
+            StageInstall = 'Installing Tuskdesk'
+            StageService = 'Service'
+            StageOptions = 'Server and allow list'
+            StagePassword = 'Password'
+            StageDone = 'Done'
+            SetupMissing = 'Tuskdesk setup EXE is missing next to the script.'
+            CheckingProduct = 'Checking the installed product.'
+            StockRustDesk = 'This PC has stock RustDesk installed. Uninstall it, then run the Tuskdesk installer again. Side-by-side install is not supported yet.'
+            UnexpectedProduct = 'Unexpected product in the Tuskdesk folder: {0}'
+            RegistryOrphan = 'Registry lists Tuskdesk, but the program file is missing. Remove leftovers and run the installer again.'
+            VersionUnreadable = 'Tuskdesk is installed, but the version could not be read. Install stopped with no changes.'
+            NewerInstalled = 'Tuskdesk {0} is already installed, but this package is {1}. This file will not downgrade.'
+            AlreadyCurrent = 'Tuskdesk {0} is already current. Program files are not reinstalled.'
+            UnexpectedDecision = 'Unexpected version decision: {0}'
+            WritingOptions = 'Writing server and allow list.'
+            RequestingId = 'Requesting ID.'
+            IdNotReceived = 'ID was not received.'
+            WritingPassword = 'Writing the permanent password into the service.'
+            ResultAlready = "Tuskdesk {0} is already installed - this is the current version.`r`n`r`nID: {1}`r`nPassword: {2}`r`n`r`nServer and allow list were updated. The program did not need reinstalling."
+            ResultFresh = "Remote access for Tusk Support is enabled (Tuskdesk {0}).`r`n`r`nID: {1}`r`nPassword: {2}`r`n`r`nSend these details to us. No other settings are required."
+            DesktopFile = 'Tusk Support Access.txt'
+            WindowTitle = 'Tusk Support Access'
+            Preparing = 'Preparing'
+            InstallFailedUi = "Install did not finish.`r`n`r`n{0}`r`n`r`nThe desktop file was not updated. Run the installer again."
+            SetupNotBeside = 'Setup EXE was not found next to the script.'
+            LockNotBeside = '{0} was not found next to the script.'
+            AdminCancelled = 'Administrator approval was cancelled. Install did not start.'
+        }
+    }
+    return @{
+        ErrorLabel = 'Не вышло'
+        PasswordCreateFailed = 'Не удалось создать пароль.'
+        ProductNotFound = 'Tuskdesk не найден.'
+        OptionWriteFailed = 'Не удалось записать настройку {0}'
+        ServiceStarting = 'Запускается служба {0}.'
+        ServiceStartFailed = 'Служба {0} не запустилась.'
+        LockMissing = 'Рядом со скриптом нет {0}'
+        LockNoExe = 'После установки не найден Tuskdesk.exe - lock-файл некуда положить.'
+        Installing = 'Устанавливается {0} {1}.'
+        MsiConflict = 'Обнаружена MSI-установка. Этот файл ставит Tuskdesk из EXE и не заменяет MSI.'
+        InstallFailedDetail = 'Tuskdesk {0} не установился. {1}'
+        InstallFailed = 'Tuskdesk {0} не установился.'
+        IdRestoreFailed = 'После обновления ID изменился, вернуть прежний не удалось.'
+        SettingsMissing = 'Файл настроек Tuskdesk не найден.'
+        PasswordFieldMissing = 'В настройках Tuskdesk нет поля пароля.'
+        PasswordNotStored = 'Служба не сохранила постоянный пароль.'
+        OptionAssertFailed = 'Проверка {0} не совпала.'
+        StageRights = 'Права администратора'
+        StageInstall = 'Установка Tuskdesk'
+        StageService = 'Служба'
+        StageOptions = 'Сервер и белый список'
+        StagePassword = 'Пароль'
+        StageDone = 'Готово'
+        SetupMissing = 'Рядом со скриптом нет установщика Tuskdesk.'
+        CheckingProduct = 'Проверяется установленный продукт.'
+        StockRustDesk = 'На этом компьютере установлен обычный RustDesk. Удалите его, затем снова запустите установщик Tuskdesk. Совместная установка пока не поддерживается.'
+        UnexpectedProduct = 'Найден неожиданный продукт в каталоге Tuskdesk: {0}'
+        RegistryOrphan = 'В реестре есть Tuskdesk, но файл программы не найден. Удалите остатки установки и запустите установщик снова.'
+        VersionUnreadable = 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
+        NewerInstalled = 'Уже установлен Tuskdesk {0}, а в пакете {1}. Откат на более старую версию этим файлом не делается.'
+        AlreadyCurrent = 'Уже стоит Tuskdesk {0} - актуальная версия. Файлы программы не переустанавливаем.'
+        UnexpectedDecision = 'Неожиданное решение по версии: {0}'
+        WritingOptions = 'Записываются сервер и белый список.'
+        RequestingId = 'Запрашивается ID.'
+        IdNotReceived = 'ID не получен.'
+        WritingPassword = 'Записывается постоянный пароль в службу.'
+        ResultAlready = "Tuskdesk {0} уже установлен - это актуальная версия.`r`n`r`nID: {1}`r`nПароль: {2}`r`n`r`nСервер и белый список обновлены. Переустанавливать программу не пришлось."
+        ResultFresh = "Удалённый доступ для ТАСК включён (Tuskdesk {0}).`r`n`r`nID: {1}`r`nПароль: {2}`r`n`r`nОтправьте эти данные нам. Другие настройки не нужны."
+        DesktopFile = 'Доступ для ТАСК.txt'
+        WindowTitle = 'Доступ для ТАСК'
+        Preparing = 'Подготовка'
+        InstallFailedUi = "Установка не завершилась.`r`n`r`n{0}`r`n`r`nФайл на рабочем столе не обновлён. Запустите установщик ещё раз."
+        SetupNotBeside = 'Не найден установщик рядом со скриптом.'
+        LockNotBeside = 'Не найден {0} рядом со скриптом.'
+        AdminCancelled = 'Запрос администратора отменён. Установка не началась.'
+    }
+}
+
+$script:UiLang = Resolve-UiLanguage $UiLanguage
+$script:S = Get-UiStrings $script:UiLang
 
 $script:ProductExe = $null
 $script:Form = $null
@@ -52,7 +161,7 @@ function Write-UiError([string]$Detail) {
     $safe = ([string]$Detail).Replace('\', '\\').Replace('"', '').Replace("`r", ' ').Replace("`n", ' ')
     $index = $script:UiStage
     if (-not $index) { $index = 1 }
-    $json = '{"index":' + $index + ',"total":6,"id":"error","label":"Не вышло","detail":"' + $safe + '"}'
+    $json = '{"index":' + $index + ',"total":6,"id":"error","label":"' + $script:S.ErrorLabel + '","detail":"' + $safe + '"}'
     try { Write-UiFile 'progress.json' $json } catch {}
     Write-Log ('progress error ' + $Detail)
 }
@@ -274,7 +383,7 @@ function Get-SavedPassword {
     }
     if ($saved) { Write-Log 'password-record-invalid' }
     $password = New-Password
-    if (-not (Test-PasswordShape $password)) { throw 'Не удалось создать пароль.' }
+    if (-not (Test-PasswordShape $password)) { throw $script:S.PasswordCreateFailed }
     Write-Record 'password.txt' $password
     Write-Log 'password-generated'
     return $password
@@ -289,7 +398,7 @@ function Wait-External([System.Diagnostics.Process]$Process, [string]$StatusText
 
 function Invoke-Rd([string[]]$ArgList) {
     if (-not $script:ProductExe -or -not (Test-Path -LiteralPath $script:ProductExe)) {
-        throw 'Tuskdesk не найден.'
+        throw $script:S.ProductNotFound
     }
     $shown = @($ArgList)
     if ($shown.Count -ge 2 -and $shown[0] -eq '--password') { $shown[1] = '***' }
@@ -314,7 +423,7 @@ function Set-RdOption([string]$Name, [string]$Value) {
         $last = (Invoke-Rd @('--option', $Name)).Trim()
         if ($last -eq $Value) { return }
     }
-    throw "Не удалось записать настройку $Name"
+    throw ($script:S.OptionWriteFailed -f $Name)
 }
 
 function Get-RustDeskId {
@@ -328,9 +437,9 @@ function Get-RustDeskId {
 }
 
 function Ensure-Service {
-    Set-Status ('Запускается служба ' + $ProductName + '.')
+    Set-Status ($script:S.ServiceStarting -f $ProductName)
     $proc = Start-Process -FilePath $script:ProductExe -ArgumentList '--install-service' -PassThru -WindowStyle Hidden
-    Wait-External $proc ('Запускается служба ' + $ProductName + '.')
+    Wait-External $proc ($script:S.ServiceStarting -f $ProductName)
     $deadline = (Get-Date).AddSeconds(60)
     do {
         $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -342,7 +451,7 @@ function Ensure-Service {
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
-    throw ('Служба ' + $ProductName + ' не запустилась.')
+    throw ($script:S.ServiceStartFailed -f $ProductName)
 }
 
 function Stop-RustDeskWindows {
@@ -383,11 +492,11 @@ function Restore-InstallFolder([string]$OldDir, [string]$Aside) {
 function Install-LockFile {
     $src = Join-Path $PSScriptRoot $LockFileName
     if (-not (Test-Path -LiteralPath $src)) {
-        throw ('Рядом со скриптом нет ' + $LockFileName)
+        throw ($script:S.LockMissing -f $LockFileName)
     }
     $script:ProductExe = Resolve-TuskdeskExe
     if (-not (Test-Path -LiteralPath $script:ProductExe)) {
-        throw 'После установки не найден Tuskdesk.exe - lock-файл некуда положить.'
+        throw $script:S.LockNoExe
     }
     $dst = Join-Path (Split-Path -Parent $script:ProductExe) $LockFileName
     Copy-Item -LiteralPath $src -Destination $dst -Force
@@ -396,7 +505,7 @@ function Install-LockFile {
 }
 
 function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
-    Set-Status ('Устанавливается ' + $ProductName + ' ' + $ProductVersion + '.')
+    Set-Status ($script:S.Installing -f $ProductName, $ProductVersion)
     $oldDir = $null
     $aside = $null
     if ($script:ProductExe -and (Test-Path -LiteralPath $script:ProductExe)) {
@@ -413,7 +522,7 @@ function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
         Remove-Item -LiteralPath $outLog -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $errLog -Force -ErrorAction SilentlyContinue
         $proc = Start-Process -FilePath $Setup -ArgumentList @('--silent-install', 'printer=0') -PassThru -WindowStyle Hidden -RedirectStandardOutput $outLog -RedirectStandardError $errLog
-        Wait-External $proc ('Устанавливается ' + $ProductName + ' ' + $ProductVersion + '.')
+        Wait-External $proc ($script:S.Installing -f $ProductName, $ProductVersion)
         Write-Log ('silent-install exit ' + $proc.ExitCode)
         $deadline = (Get-Date).AddSeconds(90)
         do {
@@ -434,10 +543,10 @@ function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
                 if ($text) { $detail = $text }
             }
             if ($detail -match 'MSI') {
-                throw 'Обнаружена MSI-установка. Этот файл ставит Tuskdesk из EXE и не заменяет MSI.'
+                throw $script:S.MsiConflict
             }
-            if ($detail) { throw ("Tuskdesk {0} не установился. {1}" -f $ProductVersion, $detail) }
-            throw ("Tuskdesk {0} не установился." -f $ProductVersion)
+            if ($detail) { throw ($script:S.InstallFailedDetail -f $ProductVersion, $detail) }
+            throw ($script:S.InstallFailed -f $ProductVersion)
         }
         $ver = $info.Version
     } catch {
@@ -457,9 +566,9 @@ function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
         return
     }
     $setOut = Invoke-Rd @('--set-id', $IdBefore)
-    if (-not (Test-Done $setOut)) { throw 'После обновления ID изменился, вернуть прежний не удалось.' }
+    if (-not (Test-Done $setOut)) { throw $script:S.IdRestoreFailed }
     $idNow = Get-RustDeskId
-    if ($idNow -ne $IdBefore) { throw 'После обновления ID изменился, вернуть прежний не удалось.' }
+    if ($idNow -ne $IdBefore) { throw $script:S.IdRestoreFailed }
     Write-Log 'id-restored'
 }
 
@@ -472,7 +581,7 @@ function Wait-ServiceRunning {
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
-    throw ('Служба ' + $ProductName + ' не запустилась.')
+    throw ($script:S.ServiceStartFailed -f $ProductName)
 }
 
 function Read-TomlPassword([string]$Path) {
@@ -486,7 +595,7 @@ function Read-TomlPassword([string]$Path) {
 }
 
 function Write-TomlPassword([string]$Path, [string]$Value) {
-    if (-not (Test-Path -LiteralPath $Path)) { throw 'Файл настроек Tuskdesk не найден.' }
+    if (-not (Test-Path -LiteralPath $Path)) { throw $script:S.SettingsMissing }
     $lines = New-Object System.Collections.Generic.List[string]
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($line) }
     $found = $false
@@ -501,7 +610,7 @@ function Write-TomlPassword([string]$Path, [string]$Value) {
             break
         }
     }
-    if (-not $found) { throw 'В настройках Tuskdesk нет поля пароля.' }
+    if (-not $found) { throw $script:S.PasswordFieldMissing }
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllLines($Path, $lines.ToArray(), $utf8)
 }
@@ -514,7 +623,7 @@ function Publish-PasswordToService([string]$Password) {
         'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml'
     )
     foreach ($path in $paths) {
-        if ($null -eq (Read-TomlPassword $path)) { throw 'В настройках Tuskdesk нет поля пароля.' }
+        if ($null -eq (Read-TomlPassword $path)) { throw $script:S.PasswordFieldMissing }
     }
     Stop-RustDeskCompletely
     foreach ($path in $paths) { Write-TomlPassword $path $Password }
@@ -533,7 +642,65 @@ function Publish-PasswordToService([string]$Password) {
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
-    throw 'Служба не сохранила постоянный пароль.'
+    throw $script:S.PasswordNotStored
+}
+
+function Set-LocalConfigLangOption([string]$Path, [string]$Lang) {
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $Path) {
+        foreach ($line in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($line) }
+    }
+    $inOptions = $false
+    $foundOptions = $false
+    $wrote = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $section = $Matches[1].Trim()
+            if ($inOptions -and -not $wrote) {
+                $lines.Insert($i, ("lang = '{0}'" -f $Lang))
+                $wrote = $true
+                $i++
+            }
+            $inOptions = ($section -eq 'options')
+            if ($inOptions) { $foundOptions = $true }
+            continue
+        }
+        if ($inOptions -and ($line -match '^\s*lang\s*=')) {
+            $lines[$i] = ("lang = '{0}'" -f $Lang)
+            $wrote = $true
+        }
+    }
+    if (-not $foundOptions) {
+        if ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Trim() -ne '') { $lines.Add('') }
+        $lines.Add('[options]')
+        $lines.Add(("lang = '{0}'" -f $Lang))
+        $wrote = $true
+    } elseif (-not $wrote) {
+        $lines.Add(("lang = '{0}'" -f $Lang))
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($Path, $lines.ToArray(), $utf8)
+}
+
+function Set-RdUiLanguage {
+    # RustDesk 1.5.4 reads UI language from LocalConfig option "lang"
+    # (Flutter: mainSetLocalOption), not from Config/--option.
+    $paths = @(
+        (Join-Path $env:APPDATA 'Tuskdesk\config\Tuskdesk_local.toml')
+    )
+    $localService = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config\Tuskdesk_local.toml'
+    if (Test-Path -LiteralPath (Split-Path -Parent $localService)) {
+        $paths += $localService
+    }
+    foreach ($path in $paths) {
+        Set-LocalConfigLangOption $path $script:UiLang
+        Write-Log ('ui-lang ' + $script:UiLang + ' ' + $path)
+    }
 }
 
 function Set-SupportOptions {
@@ -543,6 +710,7 @@ function Set-SupportOptions {
     Set-RdOption 'id-whitelist' $EngineerId
     Set-RdOption 'approve-mode' 'password'
     Set-RdOption 'verification-method' 'use-permanent-password'
+    Set-RdUiLanguage
 }
 
 function Assert-Options {
@@ -556,7 +724,7 @@ function Assert-Options {
     }
     foreach ($name in @('custom-rendezvous-server', 'relay-server', 'key', 'id-whitelist', 'approve-mode', 'verification-method')) {
         $val = (Invoke-Rd @('--option', $name)).Trim()
-        if ($val -ne $expect[$name]) { throw "Проверка $name не совпала." }
+        if ($val -ne $expect[$name]) { throw ($script:S.OptionAssertFailed -f $name) }
     }
 }
 
@@ -565,26 +733,26 @@ function Invoke-Install {
     Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     Write-Log 'start'
-    Write-UiStage 1 'rights' 'Права администратора'
+    Write-UiStage 1 'rights' $script:S.StageRights
     $setup = Join-Path $PSScriptRoot 'tuskdesk-setup.exe'
-    if (-not (Test-Path -LiteralPath $setup)) { throw 'Рядом со скриптом нет установщика Tuskdesk.' }
+    if (-not (Test-Path -LiteralPath $setup)) { throw $script:S.SetupMissing }
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $LockFileName))) {
-        throw ('Рядом со скриптом нет ' + $LockFileName)
+        throw ($script:S.LockMissing -f $LockFileName)
     }
 
-    Write-UiStage 2 'install' 'Установка Tuskdesk'
-    Set-Status 'Проверяется установленный продукт.'
+    Write-UiStage 2 'install' $script:S.StageInstall
+    Set-Status $script:S.CheckingProduct
     $detected = Get-InstalledProductKind
     Write-Log ('product-kind ' + $detected.Kind)
 
     if ($detected.Kind -eq 'rustdesk') {
-        throw 'На этом компьютере установлен обычный RustDesk. Удалите его, затем снова запустите установщик Tuskdesk. Совместная установка пока не поддерживается.'
+        throw $script:S.StockRustDesk
     }
     if ($detected.Kind -eq 'other') {
-        throw ('Найден неожиданный продукт в каталоге Tuskdesk: ' + $detected.Name)
+        throw ($script:S.UnexpectedProduct -f $detected.Name)
     }
     if ($detected.Kind -eq 'tuskdesk-missing-exe') {
-        throw 'В реестре есть Tuskdesk, но файл программы не найден. Удалите остатки установки и запустите установщик снова.'
+        throw $script:S.RegistryOrphan
     }
 
     $decision = 'install'
@@ -593,14 +761,14 @@ function Invoke-Install {
         $script:ProductExe = if ($detected.Info) { $detected.Info.Path } else { Resolve-TuskdeskExe }
         $installed = if ($detected.Info) { $detected.Info.Version } else { $null }
         if ($detected.Kind -eq 'tuskdesk-unknown' -or $null -eq $installed) {
-            throw 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
+            throw $script:S.VersionUnreadable
         }
         $decision = Get-TuskdeskVersionDecision $installed
         if ($decision -eq 'newer') {
-            throw ("Уже установлен Tuskdesk {0}, а в пакете {1}. Откат на более старую версию этим файлом не делается." -f $installed, $ProductVersion)
+            throw ($script:S.NewerInstalled -f $installed, $ProductVersion)
         }
         if ($decision -eq 'unreadable') {
-            throw 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
+            throw $script:S.VersionUnreadable
         }
     }
     Write-Log ('version-decision ' + $decision + ' ' + $installed)
@@ -624,17 +792,17 @@ function Invoke-Install {
         $didBinaryInstall = $true
     } elseif ($decision -eq 'same') {
         $script:AlreadyCurrent = $true
-        Set-Status ('Уже стоит Tuskdesk ' + $installed + ' - актуальная версия. Файлы программы не переустанавливаем.')
+        Set-Status ($script:S.AlreadyCurrent -f $installed)
         Install-LockFile
     } else {
-        throw ('Неожиданное решение по версии: ' + $decision)
+        throw ($script:S.UnexpectedDecision -f $decision)
     }
 
-    Write-UiStage 3 'service' 'Служба'
+    Write-UiStage 3 'service' $script:S.StageService
     Ensure-Service
 
-    Write-UiStage 4 'options' 'Сервер и белый список'
-    Set-Status 'Записываются сервер и белый список.'
+    Write-UiStage 4 'options' $script:S.StageOptions
+    Set-Status $script:S.WritingOptions
     Set-SupportOptions
     try {
         Assert-Options
@@ -644,46 +812,32 @@ function Invoke-Install {
         Assert-Options
     }
 
-    Set-Status 'Запрашивается ID.'
+    Set-Status $script:S.RequestingId
     $id = Get-RustDeskId
-    if ($id -notmatch '^[0-9A-Za-z]{6,32}$') { throw 'ID не получен.' }
+    if ($id -notmatch '^[0-9A-Za-z]{6,32}$') { throw $script:S.IdNotReceived }
     if ($idBefore -and $didBinaryInstall -and $id -ne $idBefore) {
-        throw 'После обновления ID изменился, вернуть прежний не удалось.'
+        throw $script:S.IdRestoreFailed
     }
     Write-Record 'rustdesk-id.txt' $id
 
-    Write-UiStage 5 'password' 'Пароль'
-    Set-Status 'Записывается постоянный пароль в службу.'
+    Write-UiStage 5 'password' $script:S.StagePassword
+    Set-Status $script:S.WritingPassword
     $password = Get-SavedPassword
     Publish-PasswordToService $password
     Stop-RustDeskWindows
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    if (-not $svc -or $svc.Status -ne 'Running') { throw ('Служба ' + $ProductName + ' не запустилась.') }
+    if (-not $svc -or $svc.Status -ne 'Running') { throw ($script:S.ServiceStartFailed -f $ProductName) }
 
     if ($script:AlreadyCurrent) {
-        $text = @"
-Tuskdesk $installed уже установлен - это актуальная версия.
-
-ID: $id
-Пароль: $password
-
-Сервер и белый список обновлены. Переустанавливать программу не пришлось.
-"@
+        $text = ($script:S.ResultAlready -f $installed, $id, $password)
     } else {
-        $text = @"
-Удалённый доступ для ТАСК включён (Tuskdesk $ProductVersion).
-
-ID: $id
-Пароль: $password
-
-Отправьте эти данные нам. Другие настройки не нужны.
-"@
+        $text = ($script:S.ResultFresh -f $ProductVersion, $id, $password)
     }
-    $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Доступ для ТАСК.txt'
+    $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $script:S.DesktopFile
     $utf8bom = New-Object System.Text.UTF8Encoding $true
     [System.IO.File]::WriteAllText($desktop, $text.Trim() + "`r`n", $utf8bom)
     Write-UiResult $id $password
-    Write-UiStage 6 'done' 'Готово'
+    Write-UiStage 6 'done' $script:S.StageDone
     Write-Log 'ok'
     return $text.Trim()
 }
@@ -692,7 +846,7 @@ function Show-Note([string]$Text) {
     Add-Type -AssemblyName System.Windows.Forms
     Add-Type -AssemblyName System.Drawing
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'Доступ для ТАСК'
+    $form.Text = $script:S.WindowTitle
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
     $form.FormBorderStyle = 'FixedDialog'
@@ -723,7 +877,7 @@ function Show-Installer {
     Add-Type -AssemblyName System.Drawing
     $form = New-Object System.Windows.Forms.Form
     $script:Form = $form
-    $form.Text = 'Доступ для ТАСК'
+    $form.Text = $script:S.WindowTitle
     $form.StartPosition = 'CenterScreen'
     $form.TopMost = $true
     $form.FormBorderStyle = 'FixedDialog'
@@ -742,14 +896,14 @@ function Show-Installer {
     $header.Height = 78
     $header.BackColor = [System.Drawing.Color]::FromArgb(18, 42, 69)
     $title = New-Object System.Windows.Forms.Label
-    $title.Text = 'Доступ для ТАСК'
+    $title.Text = $script:S.WindowTitle
     $title.ForeColor = [System.Drawing.Color]::White
     $title.Font = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]16, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
     $title.AutoSize = $false
     $title.SetBounds(20, 12, 520, 32)
     $subtitle = New-Object System.Windows.Forms.Label
     $script:Subtitle = $subtitle
-    $subtitle.Text = 'Подготовка'
+    $subtitle.Text = $script:S.Preparing
     $subtitle.ForeColor = [System.Drawing.Color]::FromArgb(198, 214, 230)
     $subtitle.Font = New-Object System.Drawing.Font 'Segoe UI', 10
     $subtitle.AutoSize = $false
@@ -764,7 +918,7 @@ function Show-Installer {
     $steps.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
     $script:StageFont = New-Object System.Drawing.Font 'Segoe UI', 11
     $script:StageFontBold = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]11, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
-    $names = @('Права администратора', 'Установка Tuskdesk', 'Служба', 'Сервер и белый список', 'Пароль', 'Готово')
+    $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StagePassword, $script:S.StageDone)
     $script:StageLabels = @()
     $script:StageMarks = @()
     for ($i = 0; $i -lt $names.Count; $i++) {
@@ -830,7 +984,7 @@ function Show-Installer {
         } catch {
             $message = $_.Exception.Message
             Write-Log ('error ' + $message)
-            $script:ResultBox.Text = "Установка не завершилась.`r`n`r`n$message`r`n`r`nФайл на рабочем столе не обновлён. Запустите установщик ещё раз."
+            $script:ResultBox.Text = ($script:S.InstallFailedUi -f $message)
             $script:ResultBox.Visible = $true
             $script:Finished = $true
             $script:OkButton.Enabled = $true
@@ -848,11 +1002,11 @@ function Invoke-Elevate {
     $setupSrc = Join-Path $PSScriptRoot 'tuskdesk-setup.exe'
     $lockSrc = Join-Path $PSScriptRoot $LockFileName
     if (-not (Test-Path -LiteralPath $setupSrc)) {
-        Show-Note 'Не найден установщик рядом со скриптом.'
+        Show-Note $script:S.SetupNotBeside
         exit 1
     }
     if (-not (Test-Path -LiteralPath $lockSrc)) {
-        Show-Note ('Не найден ' + $LockFileName + ' рядом со скриптом.')
+        Show-Note ($script:S.LockNotBeside -f $LockFileName)
         exit 1
     }
     Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $runDir 'install.ps1') -Force
@@ -865,7 +1019,7 @@ function Invoke-Elevate {
     try {
         Start-Process -FilePath 'powershell.exe' -ArgumentList $arg -Verb RunAs -WindowStyle Hidden | Out-Null
     } catch {
-        Show-Note 'Запрос администратора отменён. Установка не началась.'
+        Show-Note $script:S.AdminCancelled
         exit 1
     }
     exit 0
@@ -888,6 +1042,11 @@ function Invoke-SelfTest {
     Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.2.0')) 'same'
     Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'newer'
     Assert-equal 'product-const' $ProductName 'Tuskdesk'
+    Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
+    Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'
+    Assert-equal 'lang-ru' (Resolve-UiLanguage 'ru') 'ru'
+    Assert-equal 'strings-en-desktop' ((Get-UiStrings 'en').DesktopFile) 'Tusk Support Access.txt'
+    Assert-equal 'strings-ru-desktop' ((Get-UiStrings 'ru').DesktopFile) 'Доступ для ТАСК.txt'
     Assert-equal 'upstream-const' $UpstreamVersion ([version]'1.5.4')
     Assert-Equal 'done' (Test-Done "Done!") $true
     Assert-Equal 'done-noise' (Test-Done "warning`r`nDone!") $true
@@ -913,6 +1072,23 @@ function Invoke-SelfTest {
         [System.IO.File]::WriteAllText($toml, "password = 'old'`r`nsalt = 'abc'`r`n")
         Write-TomlPassword $toml 'NewPass1234567890'
         Assert-Equal 'toml-password' (Read-TomlPassword $toml) 'NewPass1234567890'
+        $localToml = Join-Path $tmpRoot ('tusk-lang-' + [guid]::NewGuid().ToString('n') + '.toml')
+        try {
+            Set-LocalConfigLangOption $localToml 'en'
+            $localText = [System.IO.File]::ReadAllText($localToml)
+            if ($localText -notmatch "(?m)^lang = 'en'\s*$") {
+                Write-Host 'FAIL local-lang-write'
+                $script:SelfTestFailed = $true
+            }
+            Set-LocalConfigLangOption $localToml 'ru'
+            $localText = [System.IO.File]::ReadAllText($localToml)
+            if ($localText -notmatch "(?m)^lang = 'ru'\s*$") {
+                Write-Host 'FAIL local-lang-update'
+                $script:SelfTestFailed = $true
+            }
+        } finally {
+            Remove-Item -LiteralPath $localToml -Force -ErrorAction SilentlyContinue
+        }
         if (([System.IO.File]::ReadAllText($toml)) -notmatch "salt = 'abc'") {
             Write-Host 'FAIL toml-salt'
             $script:SelfTestFailed = $true

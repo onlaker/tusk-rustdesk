@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import markIcon from "./assets/tuskdesk-mark.png";
+import { copyFor, parseUiLang, type UiCopy, type UiLang } from "./i18n";
 
 type Phase = "start" | "progress" | "result" | "error";
 
@@ -29,42 +30,33 @@ type BeginPayload = {
   result_len: number | null;
 };
 
-const STEPS = [
-  { n: 1, title: "Права администратора" },
-  { n: 2, title: "Установка Tuskdesk" },
-  { n: 3, title: "Служба" },
-  { n: 4, title: "Сервер и белый список" },
-  { n: 5, title: "Пароль" },
-  { n: 6, title: "Готово" },
-] as const;
-
 function percent(index: number, total: number): number {
   if (total <= 0) return 0;
   const clamped = Math.min(Math.max(index, 0), total);
   return Math.round((clamped * 100) / total);
 }
 
-function ensureSentence(text: string): string {
+function ensureSentence(text: string, fallback: string): string {
   const trimmed = text.trim();
-  if (!trimmed) return "Установка остановилась. Повторите запуск.";
+  if (!trimmed) return fallback;
   return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
 function errorSentence(progress: Progress | null, fallback: string): string {
   const detail = progress?.detail?.trim();
-  if (detail) return ensureSentence(detail);
+  if (detail) return ensureSentence(detail, fallback);
   const label = progress?.label?.trim();
-  if (label) return ensureSentence(label);
-  return ensureSentence(fallback);
+  if (label) return ensureSentence(label, fallback);
+  return ensureSentence(fallback, fallback);
 }
 
-function stageSentence(progress: Progress | null, waiting: boolean): string {
+function stageSentence(t: UiCopy, progress: Progress | null, waiting: boolean): string {
   if (waiting || !progress) {
-    return "Ждём подтверждения прав администратора.";
+    return t.waitingAdmin;
   }
   const label = progress.label.trim();
-  if (!label) return "Установка продолжается.";
-  return /[.!?…]$/.test(label) ? label : `Сейчас выполняется шаг «${label}».`;
+  if (!label) return t.continuing;
+  return /[.!?…]$/.test(label) ? label : t.stageRunning(label);
 }
 
 function activeStep(phase: Phase, progress: Progress | null): number {
@@ -84,22 +76,25 @@ function stepState(n: number, active: number, phase: Phase): StepState {
   return "ahead";
 }
 
-function stepWord(state: StepState): string {
-  if (state === "done") return "Готово";
-  if (state === "current") return "Сейчас";
-  if (state === "error") return "Остановка";
-  return "Дальше";
+function stepWord(t: UiCopy, state: StepState): string {
+  if (state === "done") return t.stepDone;
+  if (state === "current") return t.stepCurrent;
+  if (state === "error") return t.stepError;
+  return t.stepAhead;
 }
 
-function invokeError(error: unknown): string {
-  if (typeof error === "string" && error.trim()) return ensureSentence(error);
+function invokeError(t: UiCopy, error: unknown): string {
+  if (typeof error === "string" && error.trim()) return ensureSentence(error, t.launchFailed);
   if (error && typeof error === "object" && "message" in error && typeof (error as { message: unknown }).message === "string") {
-    return ensureSentence((error as { message: string }).message);
+    return ensureSentence((error as { message: string }).message, t.launchFailed);
   }
-  return "Не удалось запустить установку. Повторите запуск.";
+  return t.launchFailed;
 }
 
 export function App() {
+  const [lang, setLang] = useState<UiLang>("ru");
+  const [langReady, setLangReady] = useState(false);
+  const t = copyFor(lang);
   const [phase, setPhase] = useState<Phase>("start");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [credentials, setCredentials] = useState<Credentials | null>(null);
@@ -114,6 +109,29 @@ export function App() {
   const lockRef = useRef(false);
 
   useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const raw = await invoke<string>("get_ui_language");
+        if (!cancelled) setLang(parseUiLang(raw));
+      } catch {
+        if (!cancelled) setLang("ru");
+      } finally {
+        if (!cancelled) setLangReady(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!langReady) return;
+    document.documentElement.lang = lang;
+    document.title = t.documentTitle;
+  }, [lang, langReady, t.documentTitle]);
+
+  useEffect(() => {
     if (!watch || phase !== "progress") return;
     let stopped = false;
 
@@ -124,7 +142,7 @@ export function App() {
 
         if (snap.progress?.id === "error") {
           setProgress(snap.progress);
-          setErrorText(errorSentence(snap.progress, "Установка остановилась. Повторите запуск."));
+          setErrorText(errorSentence(snap.progress, t.stoppedFallback));
           setPhase("error");
           return;
         }
@@ -150,9 +168,7 @@ export function App() {
         if (snap.progress?.id === "done") {
           if (doneSinceRef.current === null) doneSinceRef.current = Date.now();
           if (Date.now() - doneSinceRef.current > 10000) {
-            setErrorText(
-              "Установка сообщила о завершении, но новый файл с ID и паролем не появился. Повторите запуск.",
-            );
+            setErrorText(t.resultMissing);
             setPhase("error");
           }
         } else {
@@ -171,7 +187,7 @@ export function App() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [phase, watch]);
+  }, [phase, watch, t]);
 
   async function startInstall() {
     if (lockRef.current) return;
@@ -193,7 +209,7 @@ export function App() {
       baselineLenRef.current = begun.result_len;
       setWatch(true);
     } catch (error) {
-      setErrorText(invokeError(error));
+      setErrorText(invokeError(t, error));
       setPhase("error");
     } finally {
       setLaunching(false);
@@ -203,15 +219,19 @@ export function App() {
 
   async function copyCredentials() {
     if (!credentials) return;
-    const text = `ID: ${credentials.id}\nПароль: ${credentials.password}`;
+    const text = t.copyLine(credentials.id, credentials.password);
     try {
       await invoke("copy_text", { text });
       setCopied(true);
       setCopyError("");
     } catch (error) {
       setCopied(false);
-      setCopyError(invokeError(error));
+      setCopyError(invokeError(t, error));
     }
+  }
+
+  if (!langReady) {
+    return <div className="app" />;
   }
 
   const waiting = phase === "progress" && progress === null;
@@ -219,20 +239,20 @@ export function App() {
   const pct = progress ? percent(progress.index, progress.total) : 0;
   const title =
     phase === "start"
-      ? "Установить доступ"
+      ? t.titleStart
       : phase === "progress"
-        ? "Идёт установка"
+        ? t.titleProgress
         : phase === "result"
-          ? "Доступ готов"
-          : "Установка не завершилась";
+          ? t.titleResult
+          : t.titleError;
   const lead =
     phase === "start"
-      ? "На этот компьютер будет установлен удалённый доступ для сотрудника ТАСК. В конце на экране появятся ID и пароль."
+      ? t.leadStart
       : phase === "progress"
-        ? stageSentence(progress, waiting)
+        ? stageSentence(t, progress, waiting)
         : phase === "result"
-          ? "Отправьте эти данные нам. Другие настройки не нужны."
-          : "Повторите установку. Этот запуск не закончился.";
+          ? t.leadResult
+          : t.leadError;
 
   return (
     <div className="app">
@@ -241,14 +261,14 @@ export function App() {
           <img className="mark-icon" src={markIcon} width={48} height={48} alt="" />
           <div>
             <div className="brand-product">Tuskdesk</div>
-            <div className="brand-line">Доступ для ТАСК · TuskRobots</div>
+            <div className="brand-line">{t.brandLine}</div>
           </div>
         </div>
       </header>
 
       <main className="shell">
-        <ol className="steps" aria-label="Шаги установки">
-          {STEPS.map((step) => {
+        <ol className="steps" aria-label={t.stepsAria}>
+          {t.steps.map((step) => {
             const state = stepState(step.n, active, phase);
             return (
               <li key={step.n} className={`step step-${state}`}>
@@ -257,7 +277,7 @@ export function App() {
                 </span>
                 <span className="step-copy">
                   <span className="step-title">{step.title}</span>
-                  {phase !== "start" ? <span className="step-word">{stepWord(state)}</span> : null}
+                  {phase !== "start" ? <span className="step-word">{stepWord(t, state)}</span> : null}
                 </span>
               </li>
             );
@@ -271,13 +291,10 @@ export function App() {
           {phase === "start" ? (
             <div className="stack">
               <article className="card">
-                <p>
-                  Tuskdesk, служба и подключение к серверу ТАСК ставятся сами. Адрес, ключ и белый список
-                  вводить не нужно.
-                </p>
-                <p className="note note-warn">Windows запросит права администратора.</p>
+                <p>{t.cardBody}</p>
+                <p className="note note-warn">{t.adminNote}</p>
                 <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching}>
-                  Установить Tuskdesk
+                  {t.installButton}
                 </button>
               </article>
             </div>
@@ -286,7 +303,7 @@ export function App() {
           {phase === "progress" ? (
             <div className="stack">
               <article className="card">
-                <h2>{waiting ? "Права администратора" : progress?.label || "Установка"}</h2>
+                <h2>{waiting ? t.waitingRights : progress?.label || t.installGeneric}</h2>
                 <div className="bar-row">
                   <div
                     className={waiting ? "bar bar-busy" : "bar"}
@@ -294,7 +311,7 @@ export function App() {
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={waiting ? undefined : pct}
-                    aria-label={waiting ? "Ожидание подтверждения прав администратора" : progress?.label || "Ход установки"}
+                    aria-label={waiting ? t.waitingBarAria : progress?.label || t.installGeneric}
                   >
                     <div className="bar-fill" style={waiting ? undefined : { width: `${pct}%` }} />
                   </div>
@@ -302,8 +319,8 @@ export function App() {
                 </div>
                 <p className="hint">
                   {waiting
-                    ? "Полоса без процента, пока Windows не ответит на запрос."
-                    : `${progress?.index ?? 0} из ${progress?.total ?? 6}. Остальные шаги ещё впереди.`}
+                    ? t.progressHintWaiting
+                    : t.progressHintCount(progress?.index ?? 0, progress?.total ?? 6)}
                 </p>
               </article>
             </div>
@@ -312,9 +329,7 @@ export function App() {
           {phase === "result" && credentials ? (
             <div className="stack">
               <article className="card">
-                <p>
-                  Те же ID и пароль записаны на общем рабочем столе в файле «Доступ для ТАСК.txt».
-                </p>
+                <p>{t.desktopNote}</p>
               </article>
               <article className="card card-result">
                 <div className="field">
@@ -322,15 +337,13 @@ export function App() {
                   <div className="value value-id">{credentials.id}</div>
                 </div>
                 <div className="field">
-                  <span className="field-label">Пароль</span>
+                  <span className="field-label">{t.passwordLabel}</span>
                   <div className="value value-password">{credentials.password}</div>
                 </div>
                 <button className="btn btn-primary" type="button" onClick={() => void copyCredentials()}>
-                  Скопировать
+                  {t.copyButton}
                 </button>
-                {copied ? (
-                  <p className="note note-ok">Текст скопирован. Его можно вставить в сообщение.</p>
-                ) : null}
+                {copied ? <p className="note note-ok">{t.copiedNote}</p> : null}
                 {copyError ? <p className="note note-danger">{copyError}</p> : null}
               </article>
             </div>
@@ -341,7 +354,7 @@ export function App() {
               <article className="card">
                 <p className="note note-danger">{errorText}</p>
                 <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching}>
-                  Повторить
+                  {t.retryButton}
                 </button>
               </article>
             </div>

@@ -6,6 +6,7 @@ param(
     [string]$ServerIp,
     [string]$PublicKey,
     [string]$EngineerId,
+    [string]$Language = '',
     [switch]$SkipAgplArchive
 )
 
@@ -18,6 +19,14 @@ if (Test-Path -LiteralPath $ConfigFile) {
     if (-not $ServerIp) { $ServerIp = [string]$cfg.serverIp }
     if (-not $PublicKey) { $PublicKey = [string]$cfg.publicKey }
     if (-not $EngineerId) { $EngineerId = [string]$cfg.engineerId }
+    if (-not $Language -and $cfg.PSObject.Properties.Name -contains 'language') {
+        $Language = [string]$cfg.language
+    }
+}
+if (-not $Language) { $Language = 'ru' }
+$Language = ([string]$Language).Trim().ToLowerInvariant()
+if ($Language -notin @('ru', 'en')) {
+    throw "Language must be 'ru' or 'en' (got '$Language'). Default is ru for the Russian customer pack."
 }
 
 function Get-PinMap([string]$Path) {
@@ -44,10 +53,13 @@ $usage = @'
   -ServerIp   публичный IPv4 VPS (не 127.0.0.1 / 0.0.0.0)
   -PublicKey  одна строка из data\id_ed25519.pub (не приватный id_ed25519)
   -EngineerId один RustDesk ID инженера (буквы/цифры)
+  -Language   ru (по умолчанию) или en (China / English pack)
 
-Пример:
+Примеры:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "ваш-id"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "your-id" -Language en
 '@
 
 if (-not $ServerIp -or -not $PublicKey -or -not $EngineerId) {
@@ -97,14 +109,15 @@ if (-not (Test-Path -LiteralPath $Vendor)) {
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $install = [System.IO.File]::ReadAllText($templatePath, $utf8)
-$install = $install.Replace('__SERVER_IP__', $ServerIp).Replace('__PUBLIC_KEY__', $PublicKey).Replace('__ENGINEER_ID__', $EngineerId)
-if ($install.Contains('__SERVER_IP__') -or $install.Contains('__PUBLIC_KEY__') -or $install.Contains('__ENGINEER_ID__')) {
+$install = $install.Replace('__SERVER_IP__', $ServerIp).Replace('__PUBLIC_KEY__', $PublicKey).Replace('__ENGINEER_ID__', $EngineerId).Replace('__LANGUAGE__', $Language)
+if ($install.Contains('__SERVER_IP__') -or $install.Contains('__PUBLIC_KEY__') -or $install.Contains('__ENGINEER_ID__') -or $install.Contains('__LANGUAGE__')) {
     throw 'В установщике остались пустые поля.'
 }
 foreach ($banned in @('debug-24e71b', 'password-recovered', 'Get-Content -LiteralPath $desktop')) {
     if ($install.Contains($banned)) { throw "В установщике осталось лишнее: $banned" }
 }
-if (-not $install.Contains("Пароль: `$password")) { throw 'В установщике нет текста с паролем.' }
+$passwordMarker = if ($Language -eq 'en') { 'Password: {2}' } else { 'Пароль: {2}' }
+if (-not $install.Contains($passwordMarker)) { throw "В установщике нет текста с паролем для Language=$Language." }
 if ($install -notlike "*`$ProductName = 'Tuskdesk'*") {
     throw 'В установщике нет ProductName Tuskdesk.'
 }
@@ -208,11 +221,14 @@ if (-not $workerItem -or $workerItem.Length -lt 5MB) {
 
 $outerStage = 'C:\TuskdeskBuild\outer'
 $outerSed = 'C:\TuskdeskBuild\outer.sed'
-$packed = 'C:\TuskdeskBuild\Tuskdesk.exe'
+$packedName = if ($Language -eq 'en') { 'Tuskdesk-en.exe' } else { 'Tuskdesk.exe' }
+$packed = Join-Path 'C:\TuskdeskBuild' $packedName
 New-Item -ItemType Directory -Force -Path $outerStage | Out-Null
 Copy-Item -LiteralPath $uiExe -Destination (Join-Path $outerStage 'Tusk-Support-Setup.exe') -Force
 Copy-Item -LiteralPath $worker -Destination (Join-Path $outerStage 'Tusk-Support.exe') -Force
-Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe')
+# Sidecar read by the Tauri setup window (and documented for rebuilds). Missing => ru.
+[System.IO.File]::WriteAllText((Join-Path $outerStage 'tuskdesk-lang.txt'), $Language, [System.Text.Encoding]::ASCII)
+Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe', 'tuskdesk-lang.txt')
 $built = Get-Item -LiteralPath $packed -ErrorAction SilentlyContinue
 if (-not $built -or $built.Length -lt 8MB) {
     throw "IExpress не собрал окно и установщик в $packed"
@@ -220,10 +236,12 @@ if (-not $built -or $built.Length -lt 8MB) {
 
 $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$out = Join-Path $dist 'Tuskdesk.exe'
+$out = Join-Path $dist $packedName
 Copy-Item -LiteralPath $packed -Destination $out -Force
-# Keep legacy filename for existing runbooks during the 0.2.0 cutover.
-Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
+if ($Language -eq 'ru') {
+    # Keep legacy filename for existing runbooks during the 0.2.0 cutover.
+    Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
+}
 Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force
 
 if (-not $SkipAgplArchive) {
@@ -232,4 +250,5 @@ if (-not $SkipAgplArchive) {
     if ($LASTEXITCODE -ne 0) { throw "New-AgplArchive.ps1 не прошёл (код $LASTEXITCODE)" }
 }
 
+Write-Host ("Packed Language={0} -> {1}" -f $Language, $out)
 Write-Output $out
