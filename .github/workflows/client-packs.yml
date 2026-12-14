@@ -49,6 +49,8 @@ concurrency:
 
 permissions:
   contents: read
+  # dorny/paths-filter lists PR files via the Pulls API on pull_request events.
+  pull-requests: read
 
 jobs:
   detect:
@@ -62,6 +64,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Enough history for git-based fallback if the Pulls API is unavailable.
+          fetch-depth: 0
 
       - name: Path filters
         id: filter
