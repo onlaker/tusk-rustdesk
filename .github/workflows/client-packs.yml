@@ -255,6 +255,8 @@ jobs:
         shell: pwsh
         env:
           VENDOR_URL: ${{ secrets.TUSKDESK_VENDOR_URL }}
+          # Same-repo private release assets need auth; browser_download_url alone 401s.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $pinPath = 'client\overlay\upstream.pin'
@@ -272,7 +274,16 @@ jobs:
 
           if ($env:VENDOR_URL) {
             Write-Host "Downloading vendor from TUSKDESK_VENDOR_URL…"
-            Invoke-WebRequest -Uri $env:VENDOR_URL -OutFile $vendor
+            $headers = @{}
+            $uri = $env:VENDOR_URL.Trim()
+            if ($env:GITHUB_TOKEN -and ($uri -match '(^https://github\.com/)|(^https://api\.github\.com/)')) {
+              $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)"
+              # API asset URL requires Accept: application/octet-stream (not browser HTML).
+              if ($uri -match '^https://api\.github\.com/.+/releases/assets/\d+') {
+                $headers['Accept'] = 'application/octet-stream'
+              }
+            }
+            Invoke-WebRequest -Uri $uri -OutFile $vendor -Headers $headers
             if ((Get-Item $vendor).Length -lt 5MB) { throw "Downloaded vendor looks too small: $vendor" }
             "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
             exit 0
