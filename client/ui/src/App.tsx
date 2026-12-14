@@ -31,10 +31,75 @@ type BeginPayload = {
   result_len: number | null;
 };
 
-function percent(index: number, total: number): number {
+/** Target % for a discrete install stage (step index / total). */
+function stepTargetPercent(index: number, total: number): number {
   if (total <= 0) return 0;
   const clamped = Math.min(Math.max(index, 0), total);
-  return Math.round((clamped * 100) / total);
+  return (clamped * 100) / total;
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * Ease-out (inverse exponential) fill toward the current step's target %.
+ * Starts fast within the step range, then slows as it nears the target — never
+ * jumps instantly to the step ceiling when the stage flips.
+ */
+function useEasedStepProgress(
+  active: boolean,
+  index: number | null,
+  total: number | null,
+): number {
+  const [displayPct, setDisplayPct] = useState(0);
+  const displayRef = useRef(0);
+
+  useEffect(() => {
+    if (!active || index === null || total === null || total <= 0) {
+      displayRef.current = 0;
+      setDisplayPct(0);
+      return;
+    }
+
+    const target = stepTargetPercent(index, total);
+    if (prefersReducedMotion()) {
+      displayRef.current = target;
+      setDisplayPct(target);
+      return;
+    }
+
+    // If the stage went backwards (retry mid-flight), drop to the new ceiling.
+    const startValue = Math.min(displayRef.current, target);
+    if (target - startValue < 0.05) {
+      displayRef.current = target;
+      setDisplayPct(target);
+      return;
+    }
+
+    // ~95% of the gap in ~1.7s, ~99% in ~2.6s; then crawls the last fraction.
+    const rate = 1.8;
+    const startedAt = performance.now();
+    let frame = 0;
+
+    const tick = (now: number) => {
+      const elapsed = (now - startedAt) / 1000;
+      const value = target - (target - startValue) * Math.exp(-rate * elapsed);
+      displayRef.current = value;
+      setDisplayPct(value);
+      if (target - value > 0.05) {
+        frame = window.requestAnimationFrame(tick);
+      } else {
+        displayRef.current = target;
+        setDisplayPct(target);
+      }
+    };
+
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [active, index, total]);
+
+  return displayPct;
 }
 
 function ensureSentence(text: string, fallback: string): string {
@@ -245,13 +310,19 @@ export function App() {
     }
   }
 
+  const waiting = phase === "progress" && progress === null;
+  const easedPct = useEasedStepProgress(
+    phase === "progress" && !waiting,
+    progress?.index ?? null,
+    progress?.total ?? null,
+  );
+  const pct = Math.round(easedPct);
+
   if (!langReady) {
     return <div className="app" />;
   }
 
-  const waiting = phase === "progress" && progress === null;
   const active = activeStep(phase, progress, t.steps.length);
-  const pct = progress ? percent(progress.index, progress.total) : 0;
   const title =
     phase === "start"
       ? t.titleStart
@@ -329,7 +400,7 @@ export function App() {
                     aria-valuenow={waiting ? undefined : pct}
                     aria-label={waiting ? t.waitingBarAria : progress?.label || t.installGeneric}
                   >
-                    <div className="bar-fill" style={waiting ? undefined : { width: `${pct}%` }} />
+                    <div className="bar-fill" style={waiting ? undefined : { width: `${easedPct}%` }} />
                   </div>
                   <span className="pct">{waiting ? "…" : `${pct}%`}</span>
                 </div>
