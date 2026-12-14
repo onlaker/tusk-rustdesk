@@ -1,43 +1,69 @@
 # Tuskdesk support client packager
 
-Builds one offline Windows EXE a site can double-click. Bakes `ServerIp`, `PublicKey`, `EngineerId`, `tuskdesk-lock.json`, and UI language into the package.
+Builds one offline Windows EXE. Bakes `ServerIp`, `PublicKey`, optional `EngineerId`, `tuskdesk-lock.json`, UI language, and pack **role** into the package.
+
+## Roles
+
+| Role | Flag | EngineerId | Whitelist | Desktop ID/password card | Permanent password flow |
+|------|------|------------|-----------|--------------------------|-------------------------|
+| Customer (default) | omit or `-Role customer` | required | yes | yes | yes |
+| Engineer | `-Role engineer` | not required (ignored if passed) | no | no | no |
+
+Both roles still bake `tuskdesk-lock.json` (server + key) for locked rendezvous.
+
+## Output names
+
+| Pack | Flags | Output |
+|------|-------|--------|
+| Customer RU (default) | omit / `-Language ru` | `client\dist\Tuskdesk.exe` (+ legacy `Tusk-Support.exe`) |
+| Customer EN | `-Language en` | `client\dist\Tuskdesk-en.exe` |
+| Engineer RU | `-Role engineer` | `client\dist\Tuskdesk-engineer.exe` |
+| Engineer EN | `-Role engineer -Language en` | `client\dist\Tuskdesk-engineer-en.exe` |
 
 ## Language packs
 
-| Pack | Flag | Output | Customer UI |
-|------|------|--------|-------------|
-| Russian (default) | omit or `-Language ru` | `client\dist\Tuskdesk.exe` | Russian installer texts + desktop card; RustDesk UI follows OS / stays Russian |
-| English (China partners) | `-Language en` | `client\dist\Tuskdesk-en.exe` | English installer / desktop card; RustDesk UI forced to English via LocalConfig `lang=en` |
+| Pack | Flag | Customer UI |
+|------|------|-------------|
+| Russian (default) | omit or `-Language ru` | Russian installer texts (+ desktop card for customer) |
+| English (China partners) | `-Language en` | English installer / card; RustDesk UI forced to English via LocalConfig `lang=en` |
 
-Russian customer packs stay the default. English is opt-in at pack time — no second Flutter/vendor rebuild.
+Russian stays the default. English is opt-in at pack time — no second Flutter/vendor rebuild.
 
 ### How RustDesk 1.5.4 language is set
 
 RustDesk reads UI language from **LocalConfig** option `lang` (`Tuskdesk_local.toml`), the same key Flutter Settings uses (`mainSetLocalOption`).  
 `Tuskdesk.exe --option lang en` writes **Config** options and does **not** reliably change the UI language. The installer therefore writes `lang` into `%APPDATA%\Tuskdesk\config\Tuskdesk_local.toml`.
 
-The Tauri setup window reads sibling `tuskdesk-lang.txt` (`en` / `ru`) dropped by the packager. Rebuild the Tauri EXE once after pulling this change (`client\ui\scripts\Build-TuskSupport.ps1`).
+The Tauri setup window reads sibling `tuskdesk-lang.txt` (`en` / `ru`) and `tuskdesk-role.txt` (`customer` / `engineer`) dropped by the packager. Rebuild the Tauri EXE once after pulling UI changes (`client\ui\scripts\Build-TuskSupport.ps1`).
 
-## Pack examples
+## Pack examples (Anna)
 
 Do not invent real ServerIp / keys. Use your VPS public IP and `data\id_ed25519.pub`.
 
 ```powershell
-# Russian (default) — existing customer path
+# Customer RU (default) — site pack with whitelist + ID/password card
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "yourEngineerId"
 
-# English — China partners
+# Customer EN — China partners
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "yourEngineerId" -Language en
+
+# Engineer RU — locked server, no whitelist, no ID/password card
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer
+
+# Engineer EN
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer -Language en
 ```
 
-Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"` in addition to `serverIp` / `publicKey` / `engineerId`.
+Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"` and `"role": "engineer"` in addition to `serverIp` / `publicKey` / `engineerId`.
 
 ## What becomes English with `-Language en`
 
 - Installer progress labels / errors (baked `install.ps1`)
-- Desktop credentials card (`Tusk Support Access.txt`)
+- Desktop credentials card (`Tusk Support Access.txt`) for **customer** packs
 - Tauri setup window (after Tauri rebuild + `tuskdesk-lang.txt`)
 - Tuskdesk / RustDesk client UI language (`lang=en` in LocalConfig)
 

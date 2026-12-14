@@ -1,5 +1,7 @@
 {
   "serverIp": "",
   "publicKey": "",
-  "engineerId": ""
+  "engineerId": "",
+  "language": "ru",
+  "role": "customer"
 }

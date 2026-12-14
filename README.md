@@ -35,28 +35,54 @@ ss -lntu | grep -E '2111[5-7]'
 
 ## Файл для клиента (Tuskdesk 0.2.0)
 
-На площадку уходит `client\dist\Tuskdesk.exe` (дублируется как `Tusk-Support.exe` для совместимости) **и** рядом `client\dist\Tuskdesk-0.2.0-source.zip` (AGPL Corresponding Source).
+На площадку уходит **customer**-пакет `client\dist\Tuskdesk.exe` (дублируется как `Tusk-Support.exe` для совместимости; EN: `Tuskdesk-en.exe`) **и** рядом `client\dist\Tuskdesk-0.2.0-source.zip` (AGPL Corresponding Source).
 
-Человек на площадке запускает EXE и видит окно установщика: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
+Для ноутбука инженера — отдельный пакет `-Role engineer` → `client\dist\Tuskdesk-engineer.exe` (EN: `Tuskdesk-engineer-en.exe`): тот же lock сервера, **без** белого списка и **без** карточки ID/пароля.
 
-Сборка на машине с Windows. **`New-TuskSupportClient.ps1` без аргументов не работает**, пока не заполнен `client\tusk-support.client.json` (файл в `.gitignore`; образец рядом). Нужны три значения с вашего VPS:
+Человек на площадке (customer) запускает EXE и видит окно установщика: шаги, ход установки, затем ID и пароль. Windows один раз спрашивает права администратора. Тот же текст лежит на общем рабочем столе в `Доступ для ТАСК.txt`. IP, ключ и белый список он не вводит.
+
+Сборка на машине с Windows. **`New-TuskSupportClient.ps1` без аргументов не работает**, пока не заполнен `client\tusk-support.client.json` (файл в `.gitignore`; образец рядом).
 
 | Параметр | Откуда |
 | --- | --- |
 | `-ServerIp` | публичный IPv4 VPS (не `127.0.0.1` / `0.0.0.0`) |
 | `-PublicKey` | одна строка из `data\id_ed25519.pub` после `scripts/up.sh` |
-| `-EngineerId` | ваш RustDesk ID инженера (белый список) |
+| `-EngineerId` | RustDesk ID инженера (белый список) — **только** для `-Role customer` (по умолчанию) |
+| `-Language` | `ru` (по умолчанию) или `en` |
+| `-Role` | `customer` (по умолчанию) или `engineer` |
 
 ```powershell
 # из корня репо; подставьте свои значения (в репозитории их нет)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
+
+# Customer RU (площадка)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp <публичный-IPv4-VPS> `
   -PublicKey "<строка-из-data\id_ed25519.pub>" `
   -EngineerId "<ваш-rustdesk-id>"
+
+# Customer EN
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -EngineerId "<ваш-rustdesk-id>" `
+  -Language en
+
+# Engineer RU (без whitelist / без ID+password card)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -Role engineer
+
+# Engineer EN
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -Role engineer `
+  -Language en
 ```
 
-Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните `serverIp` / `publicKey` / `engineerId`, и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
+Подробнее: `client/README.md`. Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните поля (для engineer `engineerId` не нужен), и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
 `Build-Tuskdesk.ps1` клонирует pin в **`%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`** (ASCII-only; не `%LOCALAPPDATA%`), грузит VS x64 env (`vcvars64`), проверяет MSVC `link` (новейший toolset), `VCPKG_ROOT`, **`LIBCLANG_PATH`**, патчит **webm-sys под MSVC `cl`**, генерит **Flutter Rust bridge** (`flutter_rust_bridge_codegen` **1.80.1**, как `bridge.yml`), накладывает overlay и собирает `client\vendor\tuskdesk-0.2.0-x86_64.exe`. Override: `-WorkRoot` / `$env:TUSKDESK_BUILD_ROOT`.
 
