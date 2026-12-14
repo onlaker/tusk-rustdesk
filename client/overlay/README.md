@@ -81,10 +81,17 @@ where cl
 Затем:
 
 ```powershell
+# Customer (площадка) — нужен -EngineerId
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp <публичный-IPv4-VPS> `
   -PublicKey "<строка-из-data\id_ed25519.pub>" `
   -EngineerId "<ваш-rustdesk-id>"
+
+# Engineer — без whitelist / без ID+password card
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -Role engineer
 ```
 
-Без этих трёх параметров (или заполненного `client\tusk-support.client.json`) упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`.
+Без `-ServerIp`/`-PublicKey` (и `-EngineerId` для customer) или заполненного `client\tusk-support.client.json` упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка (`Tuskdesk.exe` / `Tuskdesk-engineer.exe` / `-en` варианты) и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`. См. `client/README.md`.

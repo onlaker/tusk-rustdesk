@@ -15,8 +15,12 @@ struct ProgressFile {
 
 #[derive(Debug, Deserialize)]
 struct ResultFile {
+    #[serde(default)]
     id: String,
+    #[serde(default)]
     password: String,
+    #[serde(default)]
+    role: String,
 }
 
 #[derive(Serialize)]
@@ -32,6 +36,7 @@ struct ProgressSnap {
 struct ResultSnap {
     id: String,
     password: String,
+    role: String,
     mtime_ms: u64,
     len: u64,
 }
@@ -53,22 +58,24 @@ fn support_dir() -> PathBuf {
     PathBuf::from(local).join("TuskSupport")
 }
 
+fn read_sidecar(name: &str) -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    let raw = std::fs::read_to_string(dir.join(name)).ok()?;
+    Some(raw.trim().to_ascii_lowercase())
+}
+
 fn read_ui_language() -> String {
-    let Ok(exe) = std::env::current_exe() else {
-        return "ru".to_string();
-    };
-    let Some(dir) = exe.parent() else {
-        return "ru".to_string();
-    };
-    let path = dir.join("tuskdesk-lang.txt");
-    let Ok(raw) = std::fs::read_to_string(path) else {
-        return "ru".to_string();
-    };
-    let lang = raw.trim().to_ascii_lowercase();
-    if lang == "en" {
-        "en".to_string()
-    } else {
-        "ru".to_string()
+    match read_sidecar("tuskdesk-lang.txt").as_deref() {
+        Some("en") => "en".to_string(),
+        _ => "ru".to_string(),
+    }
+}
+
+fn read_client_role() -> String {
+    match read_sidecar("tuskdesk-role.txt").as_deref() {
+        Some("engineer") => "engineer".to_string(),
+        _ => "customer".to_string(),
     }
 }
 
@@ -258,6 +265,11 @@ fn get_ui_language() -> String {
 }
 
 #[tauri::command]
+fn get_client_role() -> String {
+    read_client_role()
+}
+
+#[tauri::command]
 async fn begin_install() -> Result<BeginPayload, String> {
     tauri::async_runtime::spawn_blocking(|| {
         let result_mtime_ms = mtime_ms(&support_dir().join("result.json"));
@@ -293,12 +305,22 @@ fn poll_status() -> StatusSnap {
     let result = read_json::<ResultFile>(&result_path).and_then(|file| {
         let id = file.id.trim().to_string();
         let password = file.password.trim().to_string();
-        if id.is_empty() || password.is_empty() {
+        let role = {
+            let raw = file.role.trim().to_ascii_lowercase();
+            if raw == "engineer" {
+                "engineer".to_string()
+            } else {
+                "customer".to_string()
+            }
+        };
+        let engineer_ok = role == "engineer";
+        if !engineer_ok && (id.is_empty() || password.is_empty()) {
             return None;
         }
         Some(ResultSnap {
             id,
             password,
+            role,
             mtime_ms: mtime_ms(&result_path).unwrap_or(0),
             len: std::fs::metadata(&result_path).map(|meta| meta.len()).unwrap_or(0),
         })
@@ -320,12 +342,19 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             get_ui_language,
+            get_client_role,
             begin_install,
             poll_status,
             copy_text
         ])
         .setup(|app| {
-            let title = if is_en() {
+            let title = if read_client_role() == "engineer" {
+                if is_en() {
+                    "Tuskdesk — Engineer"
+                } else {
+                    "Tuskdesk — Инженер"
+                }
+            } else if is_en() {
                 "Tuskdesk — Support Access"
             } else {
                 "Tuskdesk — Доступ для ТАСК"

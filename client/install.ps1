@@ -1,5 +1,5 @@
-﻿# Runs on the site PC from Tuskdesk.exe (offline IExpress wrapper).
-# Server, key, and engineer ID are filled in when that file is built.
+﻿# Runs from Tuskdesk.exe / Tuskdesk-engineer.exe (offline IExpress wrapper).
+# Server, key, role, language, and (customer) engineer ID are filled in at pack time.
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 
@@ -14,11 +14,18 @@ $DataDir = 'C:\ProgramData\Tuskdesk'
 $PasswordAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
 $LockFileName = 'tuskdesk-lock.json'
 $UiLanguage = '__LANGUAGE__'
+$ClientRole = '__CLIENT_ROLE__'
 
 function Resolve-UiLanguage([string]$Raw) {
     $v = ([string]$Raw).Trim().ToLowerInvariant()
     if ($v -eq 'en') { return 'en' }
     return 'ru'
+}
+
+function Resolve-ClientRole([string]$Raw) {
+    $v = ([string]$Raw).Trim().ToLowerInvariant()
+    if ($v -eq 'engineer') { return 'engineer' }
+    return 'customer'
 }
 
 function Get-UiStrings([string]$Lang) {
@@ -45,8 +52,11 @@ function Get-UiStrings([string]$Lang) {
             StageInstall = 'Installing Tuskdesk'
             StageService = 'Service'
             StageOptions = 'Server and allow list'
+            StageOptionsEngineer = 'Server'
             StagePassword = 'Password'
             StageDone = 'Done'
+            ResultEngineerAlready = "Tuskdesk {0} is already installed - this is the current version.`r`n`r`nServer lock was updated. No site ID/password card and no allow list."
+            ResultEngineerFresh = "Tuskdesk {0} is ready for the engineer.`r`n`r`nRendezvous is locked to the Tusk Support server. No site ID/password card and no allow list."
             SetupMissing = 'Tuskdesk setup EXE is missing next to the script.'
             CheckingProduct = 'Checking the installed product.'
             StockRustDesk = 'This PC has stock RustDesk installed. Uninstall it, then run the Tuskdesk installer again. Side-by-side install is not supported yet.'
@@ -57,6 +67,7 @@ function Get-UiStrings([string]$Lang) {
             AlreadyCurrent = 'Tuskdesk {0} is already current. Program files are not reinstalled.'
             UnexpectedDecision = 'Unexpected version decision: {0}'
             WritingOptions = 'Writing server and allow list.'
+            WritingOptionsEngineer = 'Writing locked server settings.'
             RequestingId = 'Requesting ID.'
             IdNotReceived = 'ID was not received.'
             WritingPassword = 'Writing the permanent password into the service.'
@@ -64,6 +75,7 @@ function Get-UiStrings([string]$Lang) {
             ResultFresh = "Remote access for Tusk Support is enabled (Tuskdesk {0}).`r`n`r`nID: {1}`r`nPassword: {2}`r`n`r`nSend these details to us. No other settings are required."
             DesktopFile = 'Tusk Support Access.txt'
             WindowTitle = 'Tusk Support Access'
+            WindowTitleEngineer = 'Tuskdesk engineer'
             Preparing = 'Preparing'
             InstallFailedUi = "Install did not finish.`r`n`r`n{0}`r`n`r`nThe desktop file was not updated. Run the installer again."
             SetupNotBeside = 'Setup EXE was not found next to the script.'
@@ -93,8 +105,11 @@ function Get-UiStrings([string]$Lang) {
         StageInstall = 'Установка Tuskdesk'
         StageService = 'Служба'
         StageOptions = 'Сервер и белый список'
+        StageOptionsEngineer = 'Сервер'
         StagePassword = 'Пароль'
         StageDone = 'Готово'
+        ResultEngineerAlready = "Tuskdesk {0} уже установлен - это актуальная версия.`r`n`r`nLock сервера обновлён. Без карточки ID/пароля площадки и без белого списка."
+        ResultEngineerFresh = "Tuskdesk {0} готов для инженера.`r`n`r`nRendezvous зафиксирован на сервер ТАСК. Без карточки ID/пароля площадки и без белого списка."
         SetupMissing = 'Рядом со скриптом нет установщика Tuskdesk.'
         CheckingProduct = 'Проверяется установленный продукт.'
         StockRustDesk = 'На этом компьютере установлен обычный RustDesk. Удалите его, затем снова запустите установщик Tuskdesk. Совместная установка пока не поддерживается.'
@@ -105,6 +120,7 @@ function Get-UiStrings([string]$Lang) {
         AlreadyCurrent = 'Уже стоит Tuskdesk {0} - актуальная версия. Файлы программы не переустанавливаем.'
         UnexpectedDecision = 'Неожиданное решение по версии: {0}'
         WritingOptions = 'Записываются сервер и белый список.'
+        WritingOptionsEngineer = 'Записывается lock сервера.'
         RequestingId = 'Запрашивается ID.'
         IdNotReceived = 'ID не получен.'
         WritingPassword = 'Записывается постоянный пароль в службу.'
@@ -112,6 +128,7 @@ function Get-UiStrings([string]$Lang) {
         ResultFresh = "Удалённый доступ для ТАСК включён (Tuskdesk {0}).`r`n`r`nID: {1}`r`nПароль: {2}`r`n`r`nОтправьте эти данные нам. Другие настройки не нужны."
         DesktopFile = 'Доступ для ТАСК.txt'
         WindowTitle = 'Доступ для ТАСК'
+        WindowTitleEngineer = 'Tuskdesk инженер'
         Preparing = 'Подготовка'
         InstallFailedUi = "Установка не завершилась.`r`n`r`n{0}`r`n`r`nФайл на рабочем столе не обновлён. Запустите установщик ещё раз."
         SetupNotBeside = 'Не найден установщик рядом со скриптом.'
@@ -121,7 +138,14 @@ function Get-UiStrings([string]$Lang) {
 }
 
 $script:UiLang = Resolve-UiLanguage $UiLanguage
+$script:ClientRole = Resolve-ClientRole $ClientRole
+$script:IsEngineer = ($script:ClientRole -eq 'engineer')
 $script:S = Get-UiStrings $script:UiLang
+if ($script:IsEngineer) {
+    $script:S.StageOptions = $script:S.StageOptionsEngineer
+    $script:S.WritingOptions = $script:S.WritingOptionsEngineer
+    $script:S.WindowTitle = $script:S.WindowTitleEngineer
+}
 
 $script:ProductExe = $null
 $script:Form = $null
@@ -150,9 +174,15 @@ function Write-UiFile([string]$Name, [string]$Json) {
     [System.IO.File]::WriteAllText((Join-Path $UiDir $Name), $Json, $utf8)
 }
 
+function Get-UiStageTotal {
+    if ($script:IsEngineer) { return 5 }
+    return 6
+}
+
 function Write-UiStage([int]$Index, [string]$Id, [string]$Label) {
     $script:UiStage = $Index
-    $json = '{"index":' + $Index + ',"total":6,"id":"' + $Id + '","label":"' + $Label + '"}'
+    $total = Get-UiStageTotal
+    $json = '{"index":' + $Index + ',"total":' + $total + ',"id":"' + $Id + '","label":"' + $Label + '"}'
     Write-UiFile 'progress.json' $json
     Write-Log ('progress ' + $Id)
 }
@@ -161,15 +191,18 @@ function Write-UiError([string]$Detail) {
     $safe = ([string]$Detail).Replace('\', '\\').Replace('"', '').Replace("`r", ' ').Replace("`n", ' ')
     $index = $script:UiStage
     if (-not $index) { $index = 1 }
-    $json = '{"index":' + $index + ',"total":6,"id":"error","label":"' + $script:S.ErrorLabel + '","detail":"' + $safe + '"}'
+    $total = Get-UiStageTotal
+    $json = '{"index":' + $index + ',"total":' + $total + ',"id":"error","label":"' + $script:S.ErrorLabel + '","detail":"' + $safe + '"}'
     try { Write-UiFile 'progress.json' $json } catch {}
     Write-Log ('progress error ' + $Detail)
 }
 
-function Write-UiResult([string]$IdValue, [string]$PasswordValue) {
+function Write-UiResult([string]$IdValue, [string]$PasswordValue, [string]$RoleValue = 'customer') {
     $safeId = ([string]$IdValue).Replace('\', '\\').Replace('"', '')
     $safePw = ([string]$PasswordValue).Replace('\', '\\').Replace('"', '')
-    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '"}'
+    $safeRole = ([string]$RoleValue).Replace('\', '\\').Replace('"', '')
+    if (-not $safeRole) { $safeRole = 'customer' }
+    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '","role":"' + $safeRole + '"}'
     Write-UiFile 'result.json' $json
 }
 
@@ -707,9 +740,14 @@ function Set-SupportOptions {
     Set-RdOption 'custom-rendezvous-server' $ServerIp
     Set-RdOption 'relay-server' $ServerIp
     Set-RdOption 'key' $PublicKey
-    Set-RdOption 'id-whitelist' $EngineerId
-    Set-RdOption 'approve-mode' 'password'
-    Set-RdOption 'verification-method' 'use-permanent-password'
+    if ($script:IsEngineer) {
+        # Engineer pack: locked rendezvous only. Do not set site whitelist / permanent-password flow.
+        Set-RdOption 'id-whitelist' ''
+    } else {
+        Set-RdOption 'id-whitelist' $EngineerId
+        Set-RdOption 'approve-mode' 'password'
+        Set-RdOption 'verification-method' 'use-permanent-password'
+    }
     Set-RdUiLanguage
 }
 
@@ -718,11 +756,15 @@ function Assert-Options {
         'custom-rendezvous-server' = $ServerIp
         'relay-server' = $ServerIp
         'key' = $PublicKey
-        'id-whitelist' = $EngineerId
-        'approve-mode' = 'password'
-        'verification-method' = 'use-permanent-password'
     }
-    foreach ($name in @('custom-rendezvous-server', 'relay-server', 'key', 'id-whitelist', 'approve-mode', 'verification-method')) {
+    $names = @('custom-rendezvous-server', 'relay-server', 'key')
+    if (-not $script:IsEngineer) {
+        $expect['id-whitelist'] = $EngineerId
+        $expect['approve-mode'] = 'password'
+        $expect['verification-method'] = 'use-permanent-password'
+        $names += @('id-whitelist', 'approve-mode', 'verification-method')
+    }
+    foreach ($name in $names) {
         $val = (Invoke-Rd @('--option', $name)).Trim()
         if ($val -ne $expect[$name]) { throw ($script:S.OptionAssertFailed -f $name) }
     }
@@ -812,6 +854,21 @@ function Invoke-Install {
         Assert-Options
     }
 
+    if ($script:IsEngineer) {
+        Stop-RustDeskWindows
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if (-not $svc -or $svc.Status -ne 'Running') { throw ($script:S.ServiceStartFailed -f $ProductName) }
+        if ($script:AlreadyCurrent) {
+            $text = ($script:S.ResultEngineerAlready -f $installed)
+        } else {
+            $text = ($script:S.ResultEngineerFresh -f $ProductVersion)
+        }
+        Write-UiResult '' '' 'engineer'
+        Write-UiStage 5 'done' $script:S.StageDone
+        Write-Log 'ok-engineer'
+        return $text.Trim()
+    }
+
     Set-Status $script:S.RequestingId
     $id = Get-RustDeskId
     if ($id -notmatch '^[0-9A-Za-z]{6,32}$') { throw $script:S.IdNotReceived }
@@ -836,7 +893,7 @@ function Invoke-Install {
     $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $script:S.DesktopFile
     $utf8bom = New-Object System.Text.UTF8Encoding $true
     [System.IO.File]::WriteAllText($desktop, $text.Trim() + "`r`n", $utf8bom)
-    Write-UiResult $id $password
+    Write-UiResult $id $password 'customer'
     Write-UiStage 6 'done' $script:S.StageDone
     Write-Log 'ok'
     return $text.Trim()
@@ -918,7 +975,11 @@ function Show-Installer {
     $steps.BackColor = [System.Drawing.Color]::FromArgb(244, 247, 250)
     $script:StageFont = New-Object System.Drawing.Font 'Segoe UI', 11
     $script:StageFontBold = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]11, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
-    $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StagePassword, $script:S.StageDone)
+    if ($script:IsEngineer) {
+        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StageDone)
+    } else {
+        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StagePassword, $script:S.StageDone)
+    }
     $script:StageLabels = @()
     $script:StageMarks = @()
     for ($i = 0; $i -lt $names.Count; $i++) {
@@ -1045,8 +1106,13 @@ function Invoke-SelfTest {
     Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
     Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'
     Assert-equal 'lang-ru' (Resolve-UiLanguage 'ru') 'ru'
+    Assert-equal 'role-default' (Resolve-ClientRole '__CLIENT_ROLE__') 'customer'
+    Assert-equal 'role-customer' (Resolve-ClientRole 'customer') 'customer'
+    Assert-equal 'role-engineer' (Resolve-ClientRole 'engineer') 'engineer'
     Assert-equal 'strings-en-desktop' ((Get-UiStrings 'en').DesktopFile) 'Tusk Support Access.txt'
     Assert-equal 'strings-ru-desktop' ((Get-UiStrings 'ru').DesktopFile) 'Доступ для ТАСК.txt'
+    Assert-equal 'strings-en-eng-title' ((Get-UiStrings 'en').WindowTitleEngineer) 'Tuskdesk engineer'
+    Assert-equal 'strings-ru-eng-title' ((Get-UiStrings 'ru').WindowTitleEngineer) 'Tuskdesk инженер'
     Assert-equal 'upstream-const' $UpstreamVersion ([version]'1.5.4')
     Assert-Equal 'done' (Test-Done "Done!") $true
     Assert-Equal 'done-noise' (Test-Done "warning`r`nDone!") $true

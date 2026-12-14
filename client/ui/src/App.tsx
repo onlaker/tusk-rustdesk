@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import markIcon from "./assets/tuskdesk-mark.png";
-import { copyFor, parseUiLang, type UiCopy, type UiLang } from "./i18n";
+import { copyFor, parseUiLang, parseUiRole, type UiCopy, type UiLang, type UiRole } from "./i18n";
 
 type Phase = "start" | "progress" | "result" | "error";
 
@@ -16,6 +16,7 @@ type Progress = {
 type Credentials = {
   id: string;
   password: string;
+  role: string;
   mtime_ms: number;
   len: number;
 };
@@ -59,12 +60,12 @@ function stageSentence(t: UiCopy, progress: Progress | null, waiting: boolean): 
   return /[.!?…]$/.test(label) ? label : t.stageRunning(label);
 }
 
-function activeStep(phase: Phase, progress: Progress | null): number {
+function activeStep(phase: Phase, progress: Progress | null, stepCount: number): number {
   if (phase === "start") return 0;
-  if (phase === "result") return 7;
+  if (phase === "result") return stepCount + 1;
   if (!progress) return 1;
   const index = progress.index > 0 ? progress.index : 1;
-  return Math.min(index, 6);
+  return Math.min(index, stepCount);
 }
 
 type StepState = "done" | "current" | "ahead" | "error";
@@ -91,10 +92,15 @@ function invokeError(t: UiCopy, error: unknown): string {
   return t.launchFailed;
 }
 
+function isEngineerResult(result: Credentials | null | undefined): boolean {
+  return (result?.role ?? "").trim().toLowerCase() === "engineer";
+}
+
 export function App() {
   const [lang, setLang] = useState<UiLang>("ru");
+  const [role, setRole] = useState<UiRole>("customer");
   const [langReady, setLangReady] = useState(false);
-  const t = copyFor(lang);
+  const t = copyFor(lang, role);
   const [phase, setPhase] = useState<Phase>("start");
   const [progress, setProgress] = useState<Progress | null>(null);
   const [credentials, setCredentials] = useState<Credentials | null>(null);
@@ -112,10 +118,19 @@ export function App() {
     let cancelled = false;
     void (async () => {
       try {
-        const raw = await invoke<string>("get_ui_language");
-        if (!cancelled) setLang(parseUiLang(raw));
+        const [rawLang, rawRole] = await Promise.all([
+          invoke<string>("get_ui_language"),
+          invoke<string>("get_client_role"),
+        ]);
+        if (!cancelled) {
+          setLang(parseUiLang(rawLang));
+          setRole(parseUiRole(rawRole));
+        }
       } catch {
-        if (!cancelled) setLang("ru");
+        if (!cancelled) {
+          setLang("ru");
+          setRole("customer");
+        }
       } finally {
         if (!cancelled) setLangReady(true);
       }
@@ -154,10 +169,10 @@ export function App() {
         const baselineLen = baselineLenRef.current;
         const fresh =
           result !== null &&
-          result.id.trim() !== "" &&
           (baseline === null ||
             result.mtime_ms > baseline ||
-            (result.mtime_ms === baseline && baselineLen !== null && result.len !== baselineLen));
+            (result.mtime_ms === baseline && baselineLen !== null && result.len !== baselineLen)) &&
+          (isEngineerResult(result) || result.id.trim() !== "");
 
         if (fresh && result) {
           setCredentials(result);
@@ -218,7 +233,7 @@ export function App() {
   }
 
   async function copyCredentials() {
-    if (!credentials) return;
+    if (!credentials || !t.showCredentials) return;
     const text = t.copyLine(credentials.id, credentials.password);
     try {
       await invoke("copy_text", { text });
@@ -235,7 +250,7 @@ export function App() {
   }
 
   const waiting = phase === "progress" && progress === null;
-  const active = activeStep(phase, progress);
+  const active = activeStep(phase, progress, t.steps.length);
   const pct = progress ? percent(progress.index, progress.total) : 0;
   const title =
     phase === "start"
@@ -253,6 +268,7 @@ export function App() {
         : phase === "result"
           ? t.leadResult
           : t.leadError;
+  const showCredentialCard = phase === "result" && credentials && t.showCredentials && !isEngineerResult(credentials);
 
   return (
     <div className="app">
@@ -320,13 +336,13 @@ export function App() {
                 <p className="hint">
                   {waiting
                     ? t.progressHintWaiting
-                    : t.progressHintCount(progress?.index ?? 0, progress?.total ?? 6)}
+                    : t.progressHintCount(progress?.index ?? 0, progress?.total ?? t.steps.length)}
                 </p>
               </article>
             </div>
           ) : null}
 
-          {phase === "result" && credentials ? (
+          {showCredentialCard ? (
             <div className="stack">
               <article className="card">
                 <p>{t.desktopNote}</p>

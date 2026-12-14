@@ -1,12 +1,23 @@
-﻿# Builds one Windows file a site can double-click (Tuskdesk 0.2.0 overlay client).
+﻿# Builds one Windows file a site or engineer can double-click (Tuskdesk 0.2.0 overlay client).
 # Packages: branded Tuskdesk setup EXE + lock file + install.ps1 into the offline
 # IExpress/Tauri wrapper. Also writes the AGPL source archive next to the EXE.
+#
+# Roles:
+#   customer (default) — whitelist + desktop ID/password card; requires -EngineerId
+#   engineer — locked rendezvous only; no whitelist, no ID/password card; no -EngineerId
+#
+# Output names:
+#   customer + ru -> client\dist\Tuskdesk.exe (+ legacy Tusk-Support.exe)
+#   customer + en -> client\dist\Tuskdesk-en.exe
+#   engineer + ru -> client\dist\Tuskdesk-engineer.exe
+#   engineer + en -> client\dist\Tuskdesk-engineer-en.exe
 #Requires -Version 5.1
 param(
     [string]$ServerIp,
     [string]$PublicKey,
     [string]$EngineerId,
     [string]$Language = '',
+    [string]$Role = '',
     [switch]$SkipAgplArchive
 )
 
@@ -22,12 +33,21 @@ if (Test-Path -LiteralPath $ConfigFile) {
     if (-not $Language -and $cfg.PSObject.Properties.Name -contains 'language') {
         $Language = [string]$cfg.language
     }
+    if (-not $Role -and $cfg.PSObject.Properties.Name -contains 'role') {
+        $Role = [string]$cfg.role
+    }
 }
 if (-not $Language) { $Language = 'ru' }
 $Language = ([string]$Language).Trim().ToLowerInvariant()
 if ($Language -notin @('ru', 'en')) {
     throw "Language must be 'ru' or 'en' (got '$Language'). Default is ru for the Russian customer pack."
 }
+if (-not $Role) { $Role = 'customer' }
+$Role = ([string]$Role).Trim().ToLowerInvariant()
+if ($Role -notin @('customer', 'engineer')) {
+    throw "Role must be 'customer' or 'engineer' (got '$Role'). Default is customer."
+}
+$IsEngineer = ($Role -eq 'engineer')
 
 function Get-PinMap([string]$Path) {
     $map = @{}
@@ -52,22 +72,31 @@ $usage = @'
 Обязательные параметры упаковки Tuskdesk (args или client\tusk-support.client.json):
   -ServerIp   публичный IPv4 VPS (не 127.0.0.1 / 0.0.0.0)
   -PublicKey  одна строка из data\id_ed25519.pub (не приватный id_ed25519)
-  -EngineerId один RustDesk ID инженера (буквы/цифры)
+  -EngineerId один RustDesk ID инженера (только Role=customer; белый список)
   -Language   ru (по умолчанию) или en (China / English pack)
+  -Role       customer (по умолчанию) или engineer (без whitelist и без ID/password card)
 
 Примеры:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "ваш-id"
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "your-id" -Language en
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer -Language en
 '@
 
-if (-not $ServerIp -or -not $PublicKey -or -not $EngineerId) {
-    $missing = @()
-    if (-not $ServerIp) { $missing += '-ServerIp' }
-    if (-not $PublicKey) { $missing += '-PublicKey' }
-    if (-not $EngineerId) { $missing += '-EngineerId' }
+$missing = @()
+if (-not $ServerIp) { $missing += '-ServerIp' }
+if (-not $PublicKey) { $missing += '-PublicKey' }
+if (-not $IsEngineer -and -not $EngineerId) { $missing += '-EngineerId' }
+if ($missing.Count -gt 0) {
     throw ("Не задано: {0}. Без аргументов скрипт не упаковывает клиент.`n{1}" -f ($missing -join ', '), $usage)
+}
+if ($IsEngineer -and $EngineerId) {
+    Write-Host 'Role=engineer: -EngineerId ignored (no id-whitelist in engineer pack).'
+    $EngineerId = ''
 }
 
 if ($ServerIp -notmatch '^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$') {
@@ -84,7 +113,7 @@ try {
 if ($keyBytes.Length -ne 32) {
     throw ("-PublicKey должен декодироваться в 32 байта (файл id_ed25519.pub, не id_ed25519).`n{0}" -f $usage)
 }
-if ($EngineerId -notmatch '^[0-9A-Za-z]{6,32}$') {
+if (-not $IsEngineer -and $EngineerId -notmatch '^[0-9A-Za-z]{6,32}$') {
     throw ("-EngineerId: один RustDesk ID инженера, буквы и цифры 6-32 символа, без запятых и '*'. Сейчас: '{0}'.`n{1}" -f $EngineerId, $usage)
 }
 
@@ -109,15 +138,23 @@ if (-not (Test-Path -LiteralPath $Vendor)) {
 
 $utf8 = New-Object System.Text.UTF8Encoding $false
 $install = [System.IO.File]::ReadAllText($templatePath, $utf8)
-$install = $install.Replace('__SERVER_IP__', $ServerIp).Replace('__PUBLIC_KEY__', $PublicKey).Replace('__ENGINEER_ID__', $EngineerId).Replace('__LANGUAGE__', $Language)
-if ($install.Contains('__SERVER_IP__') -or $install.Contains('__PUBLIC_KEY__') -or $install.Contains('__ENGINEER_ID__') -or $install.Contains('__LANGUAGE__')) {
+$bakeEngineerId = if ($IsEngineer) { '' } else { $EngineerId }
+$install = $install.
+    Replace('__SERVER_IP__', $ServerIp).
+    Replace('__PUBLIC_KEY__', $PublicKey).
+    Replace('__ENGINEER_ID__', $bakeEngineerId).
+    Replace('__LANGUAGE__', $Language).
+    Replace('__CLIENT_ROLE__', $Role)
+if ($install.Contains('__SERVER_IP__') -or $install.Contains('__PUBLIC_KEY__') -or $install.Contains('__ENGINEER_ID__') -or $install.Contains('__LANGUAGE__') -or $install.Contains('__CLIENT_ROLE__')) {
     throw 'В установщике остались пустые поля.'
 }
 foreach ($banned in @('debug-24e71b', 'password-recovered', 'Get-Content -LiteralPath $desktop')) {
     if ($install.Contains($banned)) { throw "В установщике осталось лишнее: $banned" }
 }
-$passwordMarker = if ($Language -eq 'en') { 'Password: {2}' } else { 'Пароль: {2}' }
-if (-not $install.Contains($passwordMarker)) { throw "В установщике нет текста с паролем для Language=$Language." }
+if (-not $IsEngineer) {
+    $passwordMarker = if ($Language -eq 'en') { 'Password: {2}' } else { 'Пароль: {2}' }
+    if (-not $install.Contains($passwordMarker)) { throw "В установщике нет текста с паролем для Language=$Language." }
+}
 if ($install -notlike "*`$ProductName = 'Tuskdesk'*") {
     throw 'В установщике нет ProductName Tuskdesk.'
 }
@@ -221,14 +258,19 @@ if (-not $workerItem -or $workerItem.Length -lt 5MB) {
 
 $outerStage = 'C:\TuskdeskBuild\outer'
 $outerSed = 'C:\TuskdeskBuild\outer.sed'
-$packedName = if ($Language -eq 'en') { 'Tuskdesk-en.exe' } else { 'Tuskdesk.exe' }
+if ($IsEngineer) {
+    $packedName = if ($Language -eq 'en') { 'Tuskdesk-engineer-en.exe' } else { 'Tuskdesk-engineer.exe' }
+} else {
+    $packedName = if ($Language -eq 'en') { 'Tuskdesk-en.exe' } else { 'Tuskdesk.exe' }
+}
 $packed = Join-Path 'C:\TuskdeskBuild' $packedName
 New-Item -ItemType Directory -Force -Path $outerStage | Out-Null
 Copy-Item -LiteralPath $uiExe -Destination (Join-Path $outerStage 'Tusk-Support-Setup.exe') -Force
 Copy-Item -LiteralPath $worker -Destination (Join-Path $outerStage 'Tusk-Support.exe') -Force
-# Sidecar read by the Tauri setup window (and documented for rebuilds). Missing => ru.
+# Sidecars read by the Tauri setup window. Missing lang => ru; missing role => customer.
 [System.IO.File]::WriteAllText((Join-Path $outerStage 'tuskdesk-lang.txt'), $Language, [System.Text.Encoding]::ASCII)
-Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe', 'tuskdesk-lang.txt')
+[System.IO.File]::WriteAllText((Join-Path $outerStage 'tuskdesk-role.txt'), $Role, [System.Text.Encoding]::ASCII)
+Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe', 'tuskdesk-lang.txt', 'tuskdesk-role.txt')
 $built = Get-Item -LiteralPath $packed -ErrorAction SilentlyContinue
 if (-not $built -or $built.Length -lt 8MB) {
     throw "IExpress не собрал окно и установщик в $packed"
@@ -238,7 +280,7 @@ $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $out = Join-Path $dist $packedName
 Copy-Item -LiteralPath $packed -Destination $out -Force
-if ($Language -eq 'ru') {
+if (-not $IsEngineer -and $Language -eq 'ru') {
     # Keep legacy filename for existing runbooks during the 0.2.0 cutover.
     Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
 }
@@ -250,5 +292,5 @@ if (-not $SkipAgplArchive) {
     if ($LASTEXITCODE -ne 0) { throw "New-AgplArchive.ps1 не прошёл (код $LASTEXITCODE)" }
 }
 
-Write-Host ("Packed Language={0} -> {1}" -f $Language, $out)
+Write-Host ("Packed Role={0} Language={1} -> {2}" -f $Role, $Language, $out)
 Write-Output $out
