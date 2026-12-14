@@ -300,22 +300,72 @@ function Get-UninstallProductName([string]$KeyName) {
     return ''
 }
 
+function Get-UninstallDisplayVersion([string]$KeyName) {
+    $paths = @(
+        "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$KeyName",
+        "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$KeyName"
+    )
+    foreach ($path in $paths) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        try {
+            $raw = (Get-ItemProperty -LiteralPath $path -ErrorAction Stop).DisplayVersion
+            $ver = Convert-ProductVersion ([string]$raw)
+            if ($ver) { return $ver }
+        } catch { }
+    }
+    return $null
+}
+
+function Select-TuskdeskProductVersion([string]$ExeProductName, $ExeVersion, $RegVersion) {
+    # Prefer uninstall DisplayVersion when Flutter runner still reports RustDesk/1.5.4.
+    $exeLooksTusk = ($ExeProductName -match '(?i)^Tuskdesk$')
+    if ($exeLooksTusk -and $ExeVersion -and $ExeVersion -lt [version]'1.5.0') {
+        if ($RegVersion) { return $RegVersion }
+        return $ExeVersion
+    }
+    if ($RegVersion) { return $RegVersion }
+    return $null
+}
+
+function Enrich-TuskdeskExeInfo($Info) {
+    # Flutter runner EXE may still report ProductName=RustDesk / upstream FileVersion
+    # even when install path + uninstall key are Tuskdesk. Prefer registry identity.
+    # Anything under Program Files\Tuskdesk is our product path — never stock RustDesk.
+    if (-not $Info -or -not $Info.Exists) { return $Info }
+    $regVer = Get-UninstallDisplayVersion 'Tuskdesk'
+    $chosen = Select-TuskdeskProductVersion $Info.ProductName $Info.Version $regVer
+    $Info.ProductName = 'Tuskdesk'
+    $Info.Version = $chosen
+    $Info.RawVersion = if ($chosen) { [string]$chosen } else { '' }
+    return $Info
+}
+
+function Test-TuskdeskBinaryReady($Info) {
+    if (-not $Info -or -not $Info.Exists) { return $false }
+    $Info = Enrich-TuskdeskExeInfo $Info
+    if ($Info.ProductName -notmatch '(?i)^Tuskdesk$') { return $false }
+    if (-not $Info.Version -or $Info.Version -lt $ProductVersion) { return $false }
+    return $true
+}
+
 function Get-InstalledProductKind {
-    # Distinguish Tuskdesk vs stock RustDesk by product id, not by "looks like an exe".
-    $tusk = Get-ExeProductInfo (Resolve-TuskdeskExe)
+    # Stock RustDesk lives under Program Files\RustDesk\rustdesk.exe.
+    # Our product lives under Program Files\Tuskdesk\Tuskdesk.exe.
+    # Do NOT treat Flutter FileVersionInfo ProductName=RustDesk in the Tuskdesk
+    # folder as stock RustDesk — that false stop blocked LI reinstalls.
+    $tusk = Enrich-TuskdeskExeInfo (Get-ExeProductInfo (Resolve-TuskdeskExe))
     if ($tusk.Exists) {
-        $name = $tusk.ProductName
-        if (-not $name) { $name = Get-UninstallProductName 'Tuskdesk' }
-        if ($name -match '(?i)^Tuskdesk$') { return @{ Kind = 'tuskdesk'; Info = $tusk } }
-        if ($name -match '(?i)RustDesk') { return @{ Kind = 'rustdesk'; Info = $tusk } }
-        if ($name) { return @{ Kind = 'other'; Info = $tusk; Name = $name } }
-        return @{ Kind = 'tuskdesk-unknown'; Info = $tusk }
+        if ($null -eq $tusk.Version) { return @{ Kind = 'tuskdesk-unknown'; Info = $tusk } }
+        return @{ Kind = 'tuskdesk'; Info = $tusk }
     }
     $stock = Get-ExeProductInfo (Resolve-StockRustDeskExe)
     if ($stock.Exists) {
         $name = $stock.ProductName
         if (-not $name) { $name = Get-UninstallProductName 'RustDesk' }
-        if ($name -match '(?i)^Tuskdesk$') { return @{ Kind = 'tuskdesk'; Info = $stock } }
+        if ($name -match '(?i)^Tuskdesk$') {
+            $stock.ProductName = 'Tuskdesk'
+            return @{ Kind = 'tuskdesk'; Info = $stock }
+        }
         return @{ Kind = 'rustdesk'; Info = $stock }
     }
     $regTusk = Get-UninstallProductName 'Tuskdesk'
@@ -560,26 +610,41 @@ function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
         $deadline = (Get-Date).AddSeconds(90)
         do {
             $script:ProductExe = Resolve-TuskdeskExe
-            $info = Get-ExeProductInfo $script:ProductExe
-            if ($info.Exists -and $info.ProductName -match '(?i)^Tuskdesk$' -and $info.Version -and $info.Version -ge $ProductVersion) { break }
+            $info = Enrich-TuskdeskExeInfo (Get-ExeProductInfo $script:ProductExe)
+            if (Test-TuskdeskBinaryReady $info) { break }
             Start-Sleep -Seconds 1
             Pump-Ui
         } while ((Get-Date) -lt $deadline)
         $script:ProductExe = Resolve-TuskdeskExe
-        $info = Get-ExeProductInfo $script:ProductExe
-        if (-not $info.Exists -or $info.ProductName -notmatch '(?i)^Tuskdesk$' -or -not $info.Version -or $info.Version -lt $ProductVersion) {
+        $info = Enrich-TuskdeskExeInfo (Get-ExeProductInfo $script:ProductExe)
+        if (-not (Test-TuskdeskBinaryReady $info)) {
             $detail = ''
             foreach ($path in @($outLog, $errLog)) {
-                if (-not (Test-Path -LiteralPath $path)) { continue }
-                $text = ([System.IO.File]::ReadAllText($path) -replace '\s+', ' ').Trim()
+                $text = ''
+                for ($attempt = 0; $attempt -lt 5; $attempt++) {
+                    try {
+                        if (-not (Test-Path -LiteralPath $path)) { break }
+                        $text = ([System.IO.File]::ReadAllText($path) -replace '\s+', ' ').Trim()
+                        break
+                    } catch {
+                        Start-Sleep -Milliseconds 200
+                    }
+                }
                 if ($text.Length -gt 240) { $text = $text.Substring($text.Length - 240) }
                 if ($text) { $detail = $text }
             }
+            $exitPart = 'exit=' + $(if ($null -eq $proc.ExitCode) { 'null' } else { [string]$proc.ExitCode })
+            $idPart = 'fvi=[' + $info.ProductName + '/' + $info.RawVersion + ']'
+            $regPart = 'reg=[' + (Get-UninstallProductName 'Tuskdesk') + '/' + (Get-UninstallDisplayVersion 'Tuskdesk') + ']'
+            $meta = $exitPart + ' ' + $idPart + ' ' + $regPart
+            # install_me always prints "executing … Windows version" — that alone is not a failure reason.
             if ($detail -match 'MSI') {
                 throw $script:S.MsiConflict
             }
-            if ($detail) { throw ($script:S.InstallFailedDetail -f $ProductVersion, $detail) }
-            throw ($script:S.InstallFailed -f $ProductVersion)
+            if ($detail -and $detail -notmatch '(?i)^executing .+Windows version:') {
+                throw ($script:S.InstallFailedDetail -f $ProductVersion, ($detail + ' | ' + $meta))
+            }
+            throw ($script:S.InstallFailedDetail -f $ProductVersion, $meta)
         }
         $ver = $info.Version
     } catch {
@@ -1103,6 +1168,10 @@ function Invoke-SelfTest {
     Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.2.0')) 'same'
     Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'newer'
     Assert-equal 'product-const' $ProductName 'Tuskdesk'
+    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.2.0') $null) ([version]'0.2.0')
+    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.2.0') ([version]'0.2.0')) ([version]'0.2.0')
+    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.2.0')) ([version]'0.2.0')
+    Assert-equal 'ver-select-misbrand-noreg' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') $null) $null
     Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
     Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'
     Assert-equal 'lang-ru' (Resolve-UiLanguage 'ru') 'ru'

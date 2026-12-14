@@ -12,7 +12,7 @@
 
 ## Что меняет overlay
 
-1. `APP_NAME` / ProductName → **Tuskdesk** (отдельный product id от обычного RustDesk).
+1. `APP_NAME` / ProductName → **Tuskdesk** (отдельный product id от обычного RustDesk), включая Flutter `Runner.rc` FileVersionInfo (не только Cargo winres).
 2. Пустой `RENDEZVOUS_SERVERS` — нет отката на публичный `rs-ny.rustdesk.com`.
 3. `tuskdesk-lock.json` рядом с EXE → `OVERWRITE_SETTINGS` (server / relay / key); штатный UI их не меняет.
 4. Auto-update выключен: `APP_NAME != RustDesk` → `is_custom_client()`; плюс `enable-check-update=N` в lock.
