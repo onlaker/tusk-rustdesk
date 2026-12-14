@@ -9,7 +9,7 @@ import "./styles.css";
 
 const root = document.getElementById("root");
 if (!root) {
-  throw new Error("Не найден корень окна.");
+  throw new Error("Window root was not found.");
 }
 
 createRoot(root).render(
