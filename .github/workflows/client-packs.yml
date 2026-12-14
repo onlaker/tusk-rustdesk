@@ -1,0 +1,447 @@
+# Selective Tuskdesk client pack CI (Windows).
+# Rebuilds only the EXE packs implied by path filters (or workflow_dispatch).
+# Does NOT rebuild the Flutter/vendor overlay — see vendor-overlay.yml.
+name: Client packs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'client/New-TuskSupportClient.ps1'
+      - 'client/install.ps1'
+      - 'client/scripts/**'
+      - 'client/ui/**'
+      - 'client/ci/**'
+      - 'client/tusk-support.client.json.example'
+      - '.github/workflows/client-packs.yml'
+  pull_request:
+    paths:
+      - 'client/New-TuskSupportClient.ps1'
+      - 'client/install.ps1'
+      - 'client/scripts/**'
+      - 'client/ui/**'
+      - 'client/ci/**'
+      - 'client/tusk-support.client.json.example'
+      - '.github/workflows/client-packs.yml'
+  workflow_dispatch:
+    inputs:
+      packs:
+        description: Which packs to build (auto = path filters)
+        type: choice
+        default: auto
+        options:
+          - auto
+          - all
+          - en
+          - engineer
+          - customer-ru
+          - customer-en
+          - engineer-ru
+          - engineer-en
+      rebuild_tauri:
+        description: Force rebuild of Tusk-Support-Setup.exe (Tauri)
+        type: boolean
+        default: false
+
+concurrency:
+  group: client-packs-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # dorny/paths-filter lists PR files via the Pulls API on pull_request events.
+  pull-requests: read
+
+jobs:
+  detect:
+    name: Detect packs
+    runs-on: ubuntu-latest
+    outputs:
+      packs: ${{ steps.resolve.outputs.packs }}
+      need_pack: ${{ steps.resolve.outputs.need_pack }}
+      need_tauri: ${{ steps.resolve.outputs.need_tauri }}
+      filter_summary: ${{ steps.resolve.outputs.filter_summary }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Enough history for git-based fallback if the Pulls API is unavailable.
+          fetch-depth: 0
+
+      - name: Path filters
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            ui:
+              - 'client/ui/**'
+            pack_shared:
+              - 'client/New-TuskSupportClient.ps1'
+              - 'client/install.ps1'
+              - 'client/scripts/**'
+              - 'client/tusk-support.client.json.example'
+            pack_en:
+              - 'client/ci/triggers/en/**'
+            pack_engineer:
+              - 'client/ci/triggers/engineer/**'
+            ci_docs:
+              - '.github/workflows/client-packs.yml'
+              - 'client/ci/README.md'
+              - 'client/ci/path-filters.md'
+              - 'client/ci/triggers/README.md'
+
+      - name: Resolve pack matrix
+        id: resolve
+        shell: bash
+        env:
+          INPUT_PACKS: ${{ github.event_name == 'workflow_dispatch' && inputs.packs || 'auto' }}
+          FORCE_TAURI: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_tauri || false }}
+          F_UI: ${{ steps.filter.outputs.ui }}
+          F_SHARED: ${{ steps.filter.outputs.pack_shared }}
+          F_EN: ${{ steps.filter.outputs.pack_en }}
+          F_ENG: ${{ steps.filter.outputs.pack_engineer }}
+          F_CI_DOCS: ${{ steps.filter.outputs.ci_docs }}
+        run: |
+          set -euo pipefail
+
+          packs_json='[]'
+          summary=''
+
+          pick_all() { packs_json='["customer-ru","customer-en","engineer-ru","engineer-en"]'; }
+          pick_en() { packs_json='["customer-en","engineer-en"]'; }
+          pick_engineer() { packs_json='["engineer-ru","engineer-en"]'; }
+          pick_one() { packs_json="[\"$1\"]"; }
+
+          case "$INPUT_PACKS" in
+            all) pick_all; summary='dispatch:all' ;;
+            en) pick_en; summary='dispatch:en' ;;
+            engineer) pick_engineer; summary='dispatch:engineer' ;;
+            customer-ru|customer-en|engineer-ru|engineer-en)
+              pick_one "$INPUT_PACKS"; summary="dispatch:$INPUT_PACKS" ;;
+            auto)
+              # Shared packager/UI wins. Narrow trigger dirs never force "all".
+              # Workflow/docs-only edits do not rebuild.
+              if [[ "$F_SHARED" == 'true' || "$F_UI" == 'true' ]]; then
+                pick_all
+                summary="paths:shared/ui (ui=$F_UI shared=$F_SHARED)"
+              elif [[ "$F_EN" == 'true' && "$F_ENG" == 'true' ]]; then
+                packs_json='["customer-en","engineer-ru","engineer-en"]'
+                summary='paths:en+engineer triggers'
+              elif [[ "$F_EN" == 'true' ]]; then
+                pick_en
+                summary='paths:en-only trigger'
+              elif [[ "$F_ENG" == 'true' ]]; then
+                pick_engineer
+                summary='paths:engineer-only trigger'
+              elif [[ "$F_CI_DOCS" == 'true' ]]; then
+                packs_json='[]'
+                summary='paths:ci docs only (no build)'
+              else
+                packs_json='[]'
+                summary='paths:no pack-relevant changes'
+              fi
+              ;;
+            *)
+              echo "Unknown packs input: $INPUT_PACKS" >&2
+              exit 1
+              ;;
+          esac
+
+          need_pack=false
+          if [[ "$packs_json" != '[]' ]]; then
+            need_pack=true
+          fi
+
+          need_tauri=false
+          if [[ "$FORCE_TAURI" == 'true' || "$F_UI" == 'true' || "$need_pack" == 'true' ]]; then
+            # Packing always needs Tusk-Support-Setup.exe; build Tauri when packing or UI changed.
+            need_tauri=true
+          fi
+
+          {
+            echo "packs=$packs_json"
+            echo "need_pack=$need_pack"
+            echo "need_tauri=$need_tauri"
+            echo "filter_summary=$summary"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved: packs=$packs_json need_pack=$need_pack need_tauri=$need_tauri"
+          echo "Summary: $summary"
+
+  selftest:
+    name: install.ps1 self-test
+    runs-on: windows-latest
+    needs: detect
+    if: needs.detect.outputs.need_pack == 'true' || needs.detect.outputs.need_tauri == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run install.ps1 -SelfTest
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\client\install.ps1 -SelfTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  tauri:
+    name: Build Tauri setup EXE
+    runs-on: windows-latest
+    needs: detect
+    if: needs.detect.outputs.need_tauri == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: client/ui/package-lock.json
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build Tusk-Support-Setup.exe
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\client\ui\scripts\Build-TuskSupport.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Tauri setup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tusk-Support-Setup
+          path: client/dist/Tusk-Support-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  pack:
+    name: Pack ${{ matrix.pack }}
+    runs-on: windows-latest
+    needs: [detect, tauri, selftest]
+    if: |
+      always() &&
+      needs.detect.outputs.need_pack == 'true' &&
+      needs.selftest.result == 'success' &&
+      (needs.tauri.result == 'success' || needs.tauri.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: ${{ fromJson(needs.detect.outputs.packs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Tauri setup
+        uses: actions/download-artifact@v4
+        with:
+          name: Tusk-Support-Setup
+          path: client/dist
+
+      - name: Restore vendor cache
+        id: vendor-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: client/vendor
+          key: tuskdesk-vendor-${{ hashFiles('client/overlay/**') }}
+          restore-keys: |
+            tuskdesk-vendor-
+
+      - name: Resolve vendor EXE
+        id: vendor
+        shell: pwsh
+        env:
+          VENDOR_URL: ${{ secrets.TUSKDESK_VENDOR_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pinPath = 'client\overlay\upstream.pin'
+          $ver = (Get-Content $pinPath | Where-Object { $_ -match '^product_version=' }) -replace '^product_version=', ''
+          if (-not $ver) { throw 'product_version missing from upstream.pin' }
+          $vendorDir = 'client\vendor'
+          $vendor = Join-Path $vendorDir ("tuskdesk-{0}-x86_64.exe" -f $ver.Trim())
+          New-Item -ItemType Directory -Force -Path $vendorDir | Out-Null
+
+          if (Test-Path -LiteralPath $vendor) {
+            Write-Host "Vendor present: $vendor"
+            "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+
+          if ($env:VENDOR_URL) {
+            Write-Host "Downloading vendor from TUSKDESK_VENDOR_URL…"
+            Invoke-WebRequest -Uri $env:VENDOR_URL -OutFile $vendor
+            if ((Get-Item $vendor).Length -lt 5MB) { throw "Downloaded vendor looks too small: $vendor" }
+            "available=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+
+          Write-Host "::warning::No vendor EXE in cache and TUSKDESK_VENDOR_URL unset. Packing skipped for ${{ matrix.pack }}."
+          Write-Host "Build vendor locally (Build-Tuskdesk.ps1) or run workflow vendor-overlay.yml, then re-run pack."
+          "available=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Write pack-skipped note
+        if: steps.vendor.outputs.available != 'true'
+        shell: pwsh
+        run: |
+          $dir = 'client\dist\ci-status'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          @"
+          PACK_SKIPPED for ${{ matrix.pack }}
+
+          Reason: client/vendor/tuskdesk-*-x86_64.exe missing.
+          CI does not rebuild the Flutter/RustDesk overlay on every push (too heavy).
+
+          Options:
+          1. Run Actions workflow "Vendor overlay" (workflow_dispatch) and wait for cache.
+          2. Set repository secret TUSKDESK_VENDOR_URL to a private download URL of the vendor EXE.
+          3. Pack locally: client\overlay\Build-Tuskdesk.ps1 then New-TuskSupportClient.ps1.
+
+          See client/ci/README.md
+          "@ | Set-Content -LiteralPath (Join-Path $dir "PACK_SKIPPED-${{ matrix.pack }}.txt")
+
+      - name: Upload skip note
+        if: steps.vendor.outputs.available != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-skipped-${{ matrix.pack }}
+          path: client/dist/ci-status/PACK_SKIPPED-${{ matrix.pack }}.txt
+          retention-days: 7
+
+      - name: Pack EXE
+        id: pack
+        if: steps.vendor.outputs.available == 'true'
+        shell: pwsh
+        env:
+          SECRET_IP: ${{ secrets.TUSKDESK_SERVER_IP }}
+          SECRET_KEY: ${{ secrets.TUSKDESK_PUBLIC_KEY }}
+          SECRET_ENG: ${{ secrets.TUSKDESK_ENGINEER_ID }}
+          MATRIX_PACK: ${{ matrix.pack }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $role = 'customer'
+          $lang = 'ru'
+          switch ($env:MATRIX_PACK) {
+            'customer-ru' { $role = 'customer'; $lang = 'ru' }
+            'customer-en' { $role = 'customer'; $lang = 'en' }
+            'engineer-ru' { $role = 'engineer'; $lang = 'ru' }
+            'engineer-en' { $role = 'engineer'; $lang = 'en' }
+            default { throw "Unknown matrix pack: $($env:MATRIX_PACK)" }
+          }
+
+          $usingSecrets = $false
+          $serverIp = '203.0.113.10'
+          # 32 zero bytes — valid Base64 length for packager checks; NOT a real VPS key.
+          $publicKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+          $engineerId = 'CIENG01'
+
+          if ($env:SECRET_IP -and $env:SECRET_KEY) {
+            $serverIp = $env:SECRET_IP.Trim()
+            $publicKey = $env:SECRET_KEY.Trim()
+            $usingSecrets = $true
+            if ($role -eq 'customer') {
+              if (-not $env:SECRET_ENG) {
+                throw 'TUSKDESK_ENGINEER_ID secret required for customer packs when ServerIp/PublicKey secrets are set.'
+              }
+              $engineerId = $env:SECRET_ENG.Trim()
+            }
+          } else {
+            Write-Host '::warning::Using placeholder ServerIp/PublicKey (TEST-NET / zero key). Set TUSKDESK_* secrets for site packs.'
+          }
+
+          $args = @(
+            '-NoProfile', '-ExecutionPolicy', 'Bypass',
+            '-File', '.\client\New-TuskSupportClient.ps1',
+            '-ServerIp', $serverIp,
+            '-PublicKey', $publicKey,
+            '-Language', $lang,
+            '-Role', $role,
+            '-SkipAgplArchive'
+          )
+          if ($role -eq 'customer') {
+            $args += @('-EngineerId', $engineerId)
+          }
+
+          & powershell.exe @args
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $name = switch ($env:MATRIX_PACK) {
+            'customer-ru' { 'Tuskdesk.exe' }
+            'customer-en' { 'Tuskdesk-en.exe' }
+            'engineer-ru' { 'Tuskdesk-engineer.exe' }
+            'engineer-en' { 'Tuskdesk-engineer-en.exe' }
+          }
+          $out = Join-Path 'client\dist' $name
+          if (-not (Test-Path -LiteralPath $out)) { throw "Missing packed EXE: $out" }
+
+          "exe_name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          if ($usingSecrets) {
+            "using_secrets=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "using_secrets=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+          Write-Host "Packed $out (secrets=$usingSecrets)"
+
+      - name: AGPL source zip (first matrix leg only)
+        if: steps.vendor.outputs.available == 'true' && matrix.pack == fromJson(needs.detect.outputs.packs)[0]
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\client\scripts\New-AgplArchive.ps1 -OutDir .\client\dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload packed EXE (placeholder bake)
+        if: steps.vendor.outputs.available == 'true' && steps.pack.outputs.using_secrets != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.exe_name }}-ci-placeholder
+          path: client/dist/${{ steps.pack.outputs.exe_name }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload packed EXE (secret bake)
+        if: steps.vendor.outputs.available == 'true' && steps.pack.outputs.using_secrets == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack.outputs.exe_name }}
+          path: client/dist/${{ steps.pack.outputs.exe_name }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload AGPL archive
+        if: steps.vendor.outputs.available == 'true' && matrix.pack == fromJson(needs.detect.outputs.packs)[0]
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tuskdesk-0.2.0-source.zip
+          path: client/dist/Tuskdesk-0.2.0-source.zip
+          if-no-files-found: warn
+          retention-days: 14
+
+  summary:
+    name: Pack summary
+    runs-on: ubuntu-latest
+    needs: [detect, tauri, pack]
+    if: always()
+    steps:
+      - name: Write job summary
+        shell: bash
+        env:
+          PACKS: ${{ needs.detect.outputs.packs }}
+          FILTER: ${{ needs.detect.outputs.filter_summary }}
+          TAURI: ${{ needs.tauri.result }}
+          PACK: ${{ needs.pack.result }}
+        run: |
+          {
+            echo "## Client packs"
+            echo ""
+            echo "- Filters: \`$FILTER\`"
+            echo "- Pack matrix: \`$PACKS\`"
+            echo "- Tauri job: \`$TAURI\`"
+            echo "- Pack job: \`$PACK\`"
+            echo ""
+            echo "Path → EXE matrix and limitations: \`client/ci/README.md\`"
+            echo ""
+            echo "Artifacts use clear names (\`Tuskdesk-en.exe\`, …). Placeholder bakes are suffixed \`*-ci-placeholder\`."
+          } >> "$GITHUB_STEP_SUMMARY"

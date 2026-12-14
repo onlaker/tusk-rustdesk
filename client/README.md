@@ -36,6 +36,11 @@ RustDesk reads UI language from **LocalConfig** option `lang` (`Tuskdesk_local.t
 
 The Tauri setup window reads sibling `tuskdesk-lang.txt` (`en` / `ru`) and `tuskdesk-role.txt` (`customer` / `engineer`) dropped by the packager. Rebuild the Tauri EXE once after pulling UI changes (`client\ui\scripts\Build-TuskSupport.ps1`).
 
+## CI packs (Anna)
+
+Selective GitHub Actions rebuild EXEs from path filters (EN-only / engineer-only / all).  
+See **`client/ci/README.md`** for the path→EXE matrix, secrets, and what still needs a local vendor Flutter build.
+
 ## Pack examples (Anna)
 
 Do not invent real ServerIp / keys. Use your VPS public IP and `data\id_ed25519.pub`.

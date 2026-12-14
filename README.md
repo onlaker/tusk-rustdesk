@@ -90,6 +90,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 `New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 
+### CI (GitHub Actions)
+
+На изменения client/UI packer'а workflow **Client packs** выборочно пересобирает EXE (EN-only / engineer-only / все) через path filters. Tauri setup собирается на `windows-latest`. Полный Flutter vendor (`Build-Tuskdesk.ps1`) — отдельный workflow **Vendor overlay** (вручную или с repo variable `TUSKDESK_CI_VENDOR=1`); без готового `client/vendor/*.exe` (cache / secret `TUSKDESK_VENDOR_URL`) упаковка в CI пропускается. Боевые IP/ключ в публичные артефакты не кладём — placeholders или secrets `TUSKDESK_*`. Подробно для Анны: `client/ci/README.md`.
+
 ### Поведение установщика
 
 | Состояние машины | Поведение |

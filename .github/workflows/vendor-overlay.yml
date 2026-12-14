@@ -1,0 +1,123 @@
+# Optional heavy Flutter/RustDesk overlay rebuild → client/vendor/tuskdesk-*-x86_64.exe
+# Not run on every push: full toolchain (Flutter, vcpkg, MSVC, bridge codegen) is slow and fragile on GA.
+# Use workflow_dispatch, or enable the path trigger when you intentionally want CI vendor rebuilds.
+name: Vendor overlay
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type rebuild-vendor to start the heavy overlay build
+        required: true
+        type: string
+  # Opt-in path trigger: still requires the same Windows toolchain. Prefer dispatch until runners are proven.
+  push:
+    branches: [main]
+    paths:
+      - 'client/overlay/**'
+      - '.github/workflows/vendor-overlay.yml'
+  pull_request:
+    paths:
+      - 'client/overlay/**'
+      - '.github/workflows/vendor-overlay.yml'
+
+concurrency:
+  group: vendor-overlay-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    outputs:
+      run_build: ${{ steps.gate.outputs.run_build }}
+    steps:
+      - id: gate
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          CONFIRM: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm || '' }}
+          # Set repository variable TUSKDESK_CI_VENDOR=1 to allow push/PR overlay builds on GA.
+          ALLOW_PATH: ${{ vars.TUSKDESK_CI_VENDOR }}
+        run: |
+          run=false
+          if [[ "$EVENT" == 'workflow_dispatch' ]]; then
+            if [[ "$CONFIRM" == 'rebuild-vendor' ]]; then
+              run=true
+            else
+              echo "::error::Refusing vendor build: confirm must be exactly 'rebuild-vendor' (got '$CONFIRM')"
+              exit 1
+            fi
+          elif [[ "$ALLOW_PATH" == '1' || "$ALLOW_PATH" == 'true' ]]; then
+            run=true
+            echo "Path trigger allowed via repository variable TUSKDESK_CI_VENDOR=$ALLOW_PATH"
+          else
+            echo "::warning::Overlay paths changed, but CI vendor build is off by default."
+            echo "Run this workflow manually (confirm=rebuild-vendor) or set repo variable TUSKDESK_CI_VENDOR=1."
+            run=false
+          fi
+          echo "run_build=$run" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build-Tuskdesk.ps1
+    runs-on: windows-latest
+    needs: gate
+    # GitHub-hosted runners often lack Flutter 3.24.5 + vcpkg static libs + LIBCLANG.
+    # This job is honest: it attempts the repo script and fails clearly if deps are missing.
+    if: needs.gate.outputs.run_build == 'true'
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Preflight toolchain note
+        shell: pwsh
+        run: |
+          Write-Host @"
+          Vendor CI needs (see docs/tuskdesk-windows-build-deps.md / client/overlay/README.md):
+            - Flutter 3.24.5 + Windows desktop
+            - VS C++ / MSVC cl+link
+            - VCPKG_ROOT with libvpx/libyuv/opus/aom (x64-windows-static)
+            - LIBCLANG_PATH (libclang.dll)
+            - Python 3 + brotli
+          Stock windows-latest usually does NOT have Flutter/vcpkg prebaked.
+          Prefer a self-hosted Windows builder or local Build-Tuskdesk.ps1, then publish vendor via cache/URL.
+          "@
+
+      - name: Build overlay vendor EXE
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Cache vendor for pack workflow
+        uses: actions/cache/save@v4
+        with:
+          path: client/vendor
+          key: tuskdesk-vendor-${{ hashFiles('client/overlay/**') }}-${{ github.run_id }}
+
+      - name: Upload vendor artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuskdesk-vendor-x86_64
+          path: client/vendor/tuskdesk-*-x86_64.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Job summary
+        shell: bash
+        run: |
+          {
+            echo "## Vendor overlay"
+            echo ""
+            echo "Cached under key prefix \`tuskdesk-vendor-\` for **Client packs**."
+            echo "Optional: set secret \`TUSKDESK_VENDOR_URL\` to a durable download of this EXE."
+          } >> "$GITHUB_STEP_SUMMARY"
