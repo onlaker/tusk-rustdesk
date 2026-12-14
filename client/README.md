@@ -34,7 +34,11 @@ Russian stays the default. English is opt-in at pack time — no second Flutter/
 RustDesk reads UI language from **LocalConfig** option `lang` (`Tuskdesk_local.toml`), the same key Flutter Settings uses (`mainSetLocalOption`).  
 `Tuskdesk.exe --option lang en` writes **Config** options and does **not** reliably change the UI language. The installer therefore writes `lang` into `%APPDATA%\Tuskdesk\config\Tuskdesk_local.toml`.
 
-The Tauri setup window reads sibling `tuskdesk-lang.txt` (`en` / `ru`) and `tuskdesk-role.txt` (`customer` / `engineer`) dropped by the packager. Rebuild the Tauri EXE once after pulling UI changes (`client\ui\scripts\Build-TuskSupport.ps1`).
+The Tauri setup window reads language/role from, in order: `--lang` / `--role` launch args (IExpress), sibling `tuskdesk-lang.txt` / `tuskdesk-role.txt`, then `C:\Users\Public\Tuskdesk\`. Missing values default to `ru` / `customer`.
+
+`New-TuskSupportClient.ps1` rebuilds `Tusk-Support-Setup.exe` automatically when UI sources are newer than the existing EXE (or when the EXE lacks `get_ui_language`). Manual rebuild: `client\ui\scripts\Build-TuskSupport.ps1`.
+
+Install progress/result bridge files live in `C:\Users\Public\Tuskdesk\ui\` (shared by the elevated installer and the Tauri window).
 
 ## CI packs (Anna)
 
@@ -69,8 +73,9 @@ Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"`
 
 - Installer progress labels / errors (baked `install.ps1`)
 - Desktop credentials card (`Tusk Support Access.txt`) for **customer** packs
-- Tauri setup window (after Tauri rebuild + `tuskdesk-lang.txt`)
+- Tauri setup window (`--lang en` + `tuskdesk-lang.txt`; packer rebuilds stale Setup EXE)
 - Tuskdesk / RustDesk client UI language (`lang=en` in LocalConfig)
+- Desktop card filename `Tusk Support Access.txt` (removes leftover `Доступ для ТАСК.txt`)
 
 ## Residual Russian (EN pack)
 

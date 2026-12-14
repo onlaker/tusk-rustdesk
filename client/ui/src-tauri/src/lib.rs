@@ -21,6 +21,8 @@ struct ResultFile {
     password: String,
     #[serde(default)]
     role: String,
+    #[serde(default)]
+    written_at_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +41,7 @@ struct ResultSnap {
     role: String,
     mtime_ms: u64,
     len: u64,
+    written_at_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -54,26 +57,69 @@ struct BeginPayload {
 }
 
 fn support_dir() -> PathBuf {
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(local).join("TuskSupport")
+    // Shared with elevated install.ps1. Public avoids LOCALAPPDATA divergence when UAC
+    // elevates as a different admin user than the one running the Tauri window.
+    PathBuf::from(r"C:\Users\Public\Tuskdesk\ui")
+}
+
+fn normalize_token(raw: &str) -> String {
+    raw.trim().trim_start_matches('\u{feff}').to_ascii_lowercase()
+}
+
+fn read_sidecar_in(dir: &Path, name: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(dir.join(name)).ok()?;
+    Some(normalize_token(&raw))
 }
 
 fn read_sidecar(name: &str) -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let raw = std::fs::read_to_string(dir.join(name)).ok()?;
-    Some(raw.trim().to_ascii_lowercase())
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd);
+    }
+    dirs.push(PathBuf::from(r"C:\Users\Public\Tuskdesk"));
+    for dir in dirs {
+        if let Some(value) = read_sidecar_in(&dir, name) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn arg_value(flag: &str) -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == flag {
+            return args.next().map(|v| normalize_token(&v));
+        }
+        if let Some(value) = arg.strip_prefix(&(flag.to_string() + "=")) {
+            return Some(normalize_token(value));
+        }
+    }
+    None
 }
 
 fn read_ui_language() -> String {
-    match read_sidecar("tuskdesk-lang.txt").as_deref() {
+    match arg_value("--lang")
+        .or_else(|| arg_value("-lang"))
+        .or_else(|| read_sidecar("tuskdesk-lang.txt"))
+        .as_deref()
+    {
         Some("en") => "en".to_string(),
         _ => "ru".to_string(),
     }
 }
 
 fn read_client_role() -> String {
-    match read_sidecar("tuskdesk-role.txt").as_deref() {
+    match arg_value("--role")
+        .or_else(|| arg_value("-role"))
+        .or_else(|| read_sidecar("tuskdesk-role.txt"))
+        .as_deref()
+    {
         Some("engineer") => "engineer".to_string(),
         _ => "customer".to_string(),
     }
@@ -323,6 +369,7 @@ fn poll_status() -> StatusSnap {
             role,
             mtime_ms: mtime_ms(&result_path).unwrap_or(0),
             len: std::fs::metadata(&result_path).map(|meta| meta.len()).unwrap_or(0),
+            written_at_ms: file.written_at_ms,
         })
     });
     StatusSnap { progress, result }

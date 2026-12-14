@@ -19,6 +19,7 @@ type Credentials = {
   role: string;
   mtime_ms: number;
   len: number;
+  written_at_ms?: number | null;
 };
 
 type StatusSnap = {
@@ -176,6 +177,8 @@ export function App() {
   const [watch, setWatch] = useState(false);
   const baselineRef = useRef<number | null>(null);
   const baselineLenRef = useRef<number | null>(null);
+  const baselineWrittenRef = useRef<number | null>(null);
+  const begunAtRef = useRef<number>(0);
   const doneSinceRef = useRef<number | null>(null);
   const lockRef = useRef(false);
 
@@ -232,11 +235,22 @@ export function App() {
         const result = snap.result;
         const baseline = baselineRef.current;
         const baselineLen = baselineLenRef.current;
-        const fresh =
+        const baselineWritten = baselineWrittenRef.current;
+        const writtenAt = result?.written_at_ms ?? null;
+        // written_at_ms is authoritative when present; require it to be from this run.
+        const freshByWritten =
+          typeof writtenAt === "number" &&
+          writtenAt > 0 &&
+          writtenAt >= begunAtRef.current &&
+          (baselineWritten === null || writtenAt > baselineWritten);
+        const freshByMtime =
           result !== null &&
           (baseline === null ||
             result.mtime_ms > baseline ||
-            (result.mtime_ms === baseline && baselineLen !== null && result.len !== baselineLen)) &&
+            (result.mtime_ms === baseline && baselineLen !== null && result.len !== baselineLen));
+        const fresh =
+          result !== null &&
+          (freshByWritten || (!result.written_at_ms && freshByMtime)) &&
           (isEngineerResult(result) || result.id.trim() !== "");
 
         if (fresh && result) {
@@ -282,11 +296,15 @@ export function App() {
     doneSinceRef.current = null;
     baselineRef.current = null;
     baselineLenRef.current = null;
+    baselineWrittenRef.current = null;
+    begunAtRef.current = Date.now();
     setPhase("progress");
     try {
       const begun = await invoke<BeginPayload>("begin_install");
       baselineRef.current = begun.result_mtime_ms;
       baselineLenRef.current = begun.result_len;
+      // Prefer payload clock when present; otherwise treat any written_at as post-begin.
+      baselineWrittenRef.current = null;
       setWatch(true);
     } catch (error) {
       setErrorText(invokeError(t, error));

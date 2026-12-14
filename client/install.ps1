@@ -162,16 +162,46 @@ function Write-Log([string]$Message) {
 }
 
 # Progress bridge path must match client/ui (Tauri) support_dir().
-$UiDirRoot = $env:LOCALAPPDATA
-if (-not $UiDirRoot) { $UiDirRoot = $env:TEMP }
-if (-not $UiDirRoot) { $UiDirRoot = [System.IO.Path]::GetTempPath() }
-$UiDir = Join-Path $UiDirRoot 'TuskSupport'
+# Public path so elevated install.ps1 and the non-elevated Tauri window share one folder
+# even when UAC elevates as a different admin account.
+$UiDir = 'C:\Users\Public\Tuskdesk\ui'
 $script:UiStage = 1
 
 function Write-UiFile([string]$Name, [string]$Json) {
     New-Item -ItemType Directory -Force -Path $UiDir | Out-Null
     $utf8 = New-Object System.Text.UTF8Encoding $false
     [System.IO.File]::WriteAllText((Join-Path $UiDir $Name), $Json, $utf8)
+}
+
+function Clear-UiResult {
+    $path = Join-Path $UiDir 'result.json'
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Publish-DesktopCard([string]$Text) {
+    $desktopDir = [Environment]::GetFolderPath('CommonDesktopDirectory')
+    if (-not $desktopDir) {
+        throw ($script:S.InstallFailedUi -f 'Common desktop folder was not found.')
+    }
+    $primaryName = $script:S.DesktopFile
+    $primary = Join-Path $desktopDir $primaryName
+    $utf8bom = New-Object System.Text.UTF8Encoding $true
+    [System.IO.File]::WriteAllText($primary, $Text.Trim() + "`r`n", $utf8bom)
+    if (-not (Test-Path -LiteralPath $primary)) {
+        throw ($script:S.InstallFailedUi -f ("Desktop file missing after write: " + $primaryName))
+    }
+    # Drop the other-locale leftover so EN/RU packs do not leave a stale card name.
+    foreach ($other in @('Tusk Support Access.txt', 'Доступ для ТАСК.txt')) {
+        if ($other -eq $primaryName) { continue }
+        $leftover = Join-Path $desktopDir $other
+        if (Test-Path -LiteralPath $leftover) {
+            Remove-Item -LiteralPath $leftover -Force -ErrorAction SilentlyContinue
+            Write-Log ('desktop-removed-leftover ' + $other)
+        }
+    }
+    Write-Log ('desktop-card ' + $primaryName)
 }
 
 function Get-UiStageTotal {
@@ -202,8 +232,18 @@ function Write-UiResult([string]$IdValue, [string]$PasswordValue, [string]$RoleV
     $safePw = ([string]$PasswordValue).Replace('\', '\\').Replace('"', '')
     $safeRole = ([string]$RoleValue).Replace('\', '\\').Replace('"', '')
     if (-not $safeRole) { $safeRole = 'customer' }
-    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '","role":"' + $safeRole + '"}'
+    $writtenAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $json = '{"id":"' + $safeId + '","password":"' + $safePw + '","role":"' + $safeRole + '","written_at_ms":' + $writtenAt + '}'
     Write-UiFile 'result.json' $json
+    # Read back so "done" is never published without a result the Tauri window can parse.
+    $path = Join-Path $UiDir 'result.json'
+    $raw = [System.IO.File]::ReadAllText($path)
+    if ($script:IsEngineer) {
+        if ($raw -notmatch '"role"\s*:\s*"engineer"') { throw 'result.json missing engineer role after write.' }
+    } else {
+        if ($raw -notmatch ('"id"\s*:\s*"' + [regex]::Escape($safeId) + '"')) { throw 'result.json missing id after write.' }
+        if ($raw -notmatch '"password"\s*:\s*"') { throw 'result.json missing password after write.' }
+    }
 }
 
 function Pump-Ui {
@@ -840,6 +880,7 @@ function Invoke-Install {
     Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
     Write-Log 'start'
+    Clear-UiResult
     Write-UiStage 1 'rights' $script:S.StageRights
     $setup = Join-Path $PSScriptRoot 'tuskdesk-setup.exe'
     if (-not (Test-Path -LiteralPath $setup)) { throw $script:S.SetupMissing }
@@ -955,9 +996,7 @@ function Invoke-Install {
     } else {
         $text = ($script:S.ResultFresh -f $ProductVersion, $id, $password)
     }
-    $desktop = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $script:S.DesktopFile
-    $utf8bom = New-Object System.Text.UTF8Encoding $true
-    [System.IO.File]::WriteAllText($desktop, $text.Trim() + "`r`n", $utf8bom)
+    Publish-DesktopCard $text
     Write-UiResult $id $password 'customer'
     Write-UiStage 6 'done' $script:S.StageDone
     Write-Log 'ok'

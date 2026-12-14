@@ -193,21 +193,73 @@ function Find-UiSetupExe {
     return $null
 }
 
-$uiExe = Find-UiSetupExe
-if (-not $uiExe) {
+function Test-UiSetupExeStale([string]$ExePath) {
+    if (-not $ExePath -or -not (Test-Path -LiteralPath $ExePath)) { return $true }
+    $exeTime = (Get-Item -LiteralPath $ExePath).LastWriteTimeUtc
+    $sourceRoots = @(
+        (Join-Path $Root 'ui\src'),
+        (Join-Path $Root 'ui\src-tauri\src'),
+        (Join-Path $Root 'ui\src-tauri\tauri.conf.json'),
+        (Join-Path $Root 'ui\package.json'),
+        (Join-Path $Root 'ui\index.html')
+    )
+    foreach ($src in $sourceRoots) {
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $item = Get-Item -LiteralPath $src
+        if ($item.PSIsContainer) {
+            $newer = Get-ChildItem -LiteralPath $src -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.LastWriteTimeUtc -gt $exeTime } |
+                Select-Object -First 1
+            if ($newer) {
+                Write-Host ("UI source newer than setup EXE: {0}" -f $newer.FullName)
+                return $true
+            }
+        } elseif ($item.LastWriteTimeUtc -gt $exeTime) {
+            Write-Host ("UI source newer than setup EXE: {0}" -f $item.FullName)
+            return $true
+        }
+    }
+    # EN/role packs need a binary that understands sidecars / --lang --role.
+    # Rust may strip invoke handler symbol names; check stable string literals instead.
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($ExePath)
+        $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+        if ($ascii -notlike '*tuskdesk-lang.txt*' -or $ascii -notlike '*--lang*' -or $ascii -notlike '*Support Access*') {
+            Write-Host 'Setup EXE is missing EN lang markers (tuskdesk-lang.txt / --lang / Support Access) — rebuild required.'
+            return $true
+        }
+        if ($ascii -notlike '*C:\Users\Public\Tuskdesk\ui*') {
+            Write-Host 'Setup EXE is missing Public UI bridge path — rebuild required.'
+            return $true
+        }
+    } catch {
+        return $true
+    }
+    return $false
+}
+
+function Invoke-UiSetupBuild {
     $uiBuild = Join-Path $Root 'ui\scripts\Build-TuskSupport.ps1'
     if (-not (Test-Path -LiteralPath $uiBuild)) {
         throw "Нет исходников окна установщика: ожидался $uiBuild (ветка ui/installer должна быть в checkout)."
     }
-    Write-Host 'Окно Tusk-Support-Setup.exe ещё не собрано. Запускаю client\ui\scripts\Build-TuskSupport.ps1 (нужны Node.js, Rust и MSVC/lld).'
+    Write-Host 'Собираю client\ui\scripts\Build-TuskSupport.ps1 (нужны Node.js, Rust и MSVC/lld).'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $uiBuild
     if ($LASTEXITCODE -ne 0) {
         throw "Сборка окна установщика не прошла (код $LASTEXITCODE). Соберите вручную: powershell -NoProfile -ExecutionPolicy Bypass -File .\client\ui\scripts\Build-TuskSupport.ps1"
     }
+}
+
+$uiExe = Find-UiSetupExe
+if (-not $uiExe -or (Test-UiSetupExeStale $uiExe)) {
+    Invoke-UiSetupBuild
     $uiExe = Find-UiSetupExe
 }
 if (-not $uiExe) {
     throw 'После сборки нет client\dist\Tusk-Support-Setup.exe. Проверьте вывод Build-TuskSupport.ps1.'
+}
+if (Test-UiSetupExeStale $uiExe) {
+    throw "Setup EXE всё ещё устарел после сборки: $uiExe"
 }
 
 function Publish-IExpress([string]$StageDir, [string]$SedFile, [string]$Target, [string]$Launch, [string]$ShowWindow, [string[]]$Files) {
@@ -270,7 +322,10 @@ Copy-Item -LiteralPath $worker -Destination (Join-Path $outerStage 'Tusk-Support
 # Sidecars read by the Tauri setup window. Missing lang => ru; missing role => customer.
 [System.IO.File]::WriteAllText((Join-Path $outerStage 'tuskdesk-lang.txt'), $Language, [System.Text.Encoding]::ASCII)
 [System.IO.File]::WriteAllText((Join-Path $outerStage 'tuskdesk-role.txt'), $Role, [System.Text.Encoding]::ASCII)
-Publish-IExpress $outerStage $outerSed $packed 'Tusk-Support-Setup.exe' '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe', 'tuskdesk-lang.txt', 'tuskdesk-role.txt')
+# Also pass --lang/--role on the IExpress launch line so EN packs do not depend only on
+# discovering sidecars next to current_exe() after extraction.
+$outerLaunch = 'Tusk-Support-Setup.exe --lang {0} --role {1}' -f $Language, $Role
+Publish-IExpress $outerStage $outerSed $packed $outerLaunch '1' @('Tusk-Support-Setup.exe', 'Tusk-Support.exe', 'tuskdesk-lang.txt', 'tuskdesk-role.txt')
 $built = Get-Item -LiteralPath $packed -ErrorAction SilentlyContinue
 if (-not $built -or $built.Length -lt 8MB) {
     throw "IExpress не собрал окно и установщик в $packed"
