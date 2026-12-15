@@ -65,7 +65,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 # Engineer EN
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer -Language en
+
+# EXE only — skip AGPL zip (transient GitHub TLS/schannel clone failures)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "yourEngineerId" -SkipAgplArchive
 ```
+
+If AGPL packaging fails after the EXE is already written to `client\dist\`, the packer warns and still exits successfully. Rebuild the zip later with `.\client\scripts\New-AgplArchive.ps1` (reuses `%SystemDrive%\tuskdesk-build\rustdesk-1.5.4` when the pin matches).
 
 Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"` and `"role": "engineer"` in addition to `serverIp` / `publicKey` / `engineerId`.
 

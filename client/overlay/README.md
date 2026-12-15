@@ -94,4 +94,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
   -Role engineer
 ```
 
-Без `-ServerIp`/`-PublicKey` (и `-EngineerId` для customer) или заполненного `client\tusk-support.client.json` упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка (`Tuskdesk.exe` / `Tuskdesk-engineer.exe` / `-en` варианты) и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`. См. `client/README.md`.
+Без `-ServerIp`/`-PublicKey` (и `-EngineerId` для customer) или заполненного `client\tusk-support.client.json` упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка (`Tuskdesk.exe` / `Tuskdesk-engineer.exe` / `-en` варианты) и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`. Если нужен только EXE (clone AGPL к github.com падает по TLS): добавьте `-SkipAgplArchive`. См. `client/README.md`.

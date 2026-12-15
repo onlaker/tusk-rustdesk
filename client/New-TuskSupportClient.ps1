@@ -75,6 +75,7 @@ $usage = @'
   -EngineerId один RustDesk ID инженера (только Role=customer; белый список)
   -Language   ru (по умолчанию) или en (China / English pack)
   -Role       customer (по умолчанию) или engineer (без whitelist и без ID/password card)
+  -SkipAgplArchive  только EXE (пропуск AGPL zip; при TLS/clone сбое к github.com)
 
 Примеры:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
@@ -85,6 +86,9 @@ $usage = @'
     -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -Role engineer -Language en
+  # Только EXE, если AGPL clone к github.com падает (schannel/TLS):
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "ваш-id" -SkipAgplArchive
 '@
 
 $missing = @()
@@ -343,8 +347,29 @@ Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force
 
 if (-not $SkipAgplArchive) {
     $agpl = Join-Path $Root 'scripts\New-AgplArchive.ps1'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $agpl -OutDir $dist
-    if ($LASTEXITCODE -ne 0) { throw "New-AgplArchive.ps1 не прошёл (код $LASTEXITCODE)" }
+    # Soft-fail: site EXE is already in $out. Transient GitHub TLS/schannel clone
+    # failures must not abort a successful pack (AGPL zip can be rebuilt later).
+    $agplCode = 0
+    $agplErr = ''
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $agpl -OutDir $dist
+        $agplCode = $LASTEXITCODE
+        if ($null -eq $agplCode) { $agplCode = 0 }
+    } catch {
+        $agplCode = 1
+        $agplErr = $_.Exception.Message
+    }
+    if ($agplCode -ne 0) {
+        Write-Warning @"
+AGPL source archive failed (exit $agplCode)$(if ($agplErr) { ": $agplErr" } else { '' }).
+Packed EXE is still ready: $out
+Re-run later:
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\scripts\New-AgplArchive.ps1
+Or pack EXE-only next time with -SkipAgplArchive (skips this step entirely).
+"@
+    }
+} else {
+    Write-Host 'SkipAgplArchive: packed EXE only (no Tuskdesk-*-source.zip).'
 }
 
 Write-Host ("Packed Role={0} Language={1} -> {2}" -f $Role, $Language, $out)

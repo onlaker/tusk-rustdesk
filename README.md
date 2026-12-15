@@ -50,6 +50,7 @@ ss -lntu | grep -E '2111[5-7]'
 | `-EngineerId` | RustDesk ID инженера (белый список) — **только** для `-Role customer` (по умолчанию) |
 | `-Language` | `ru` (по умолчанию) или `en` |
 | `-Role` | `customer` (по умолчанию) или `engineer` |
+| `-SkipAgplArchive` | только EXE; пропуск AGPL zip (если clone к github.com падает по TLS/schannel) |
 
 ```powershell
 # из корня репо; подставьте свои значения (в репозитории их нет)
@@ -80,7 +81,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
   -PublicKey "<строка-из-data\id_ed25519.pub>" `
   -Role engineer `
   -Language en
+
+# Только EXE (если AGPL clone к github.com падает: schannel / SSL/TLS)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+  -ServerIp <публичный-IPv4-VPS> `
+  -PublicKey "<строка-из-data\id_ed25519.pub>" `
+  -EngineerId "<ваш-rustdesk-id>" `
+  -SkipAgplArchive
 ```
+
+После успешного pack EXE сбой AGPL zip больше не валит всю упаковку (warning + continue). Архив можно собрать отдельно позже: `.\client\scripts\New-AgplArchive.ps1` (переиспользует `%SystemDrive%\tuskdesk-build\rustdesk-1.5.4`, если pin совпадает).
 
 Подробнее: `client/README.md`. Либо скопируйте `client\tusk-support.client.json.example` → `client\tusk-support.client.json`, заполните поля (для engineer `engineerId` не нужен), и тогда можно снова `.\New-TuskSupportClient.ps1` без args.
 
@@ -88,7 +98,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 `webm-sys` upstream всегда шлёт GCC-флаги → D9002 на `cl.exe` (патчим checkout; **не** форсим `CC=clang-cl`). `bridge_generated.rs` в gitignore — без codegen будет E0583. LLVM для **bindgen**; Flutter на PATH. При `link: extra operand` — **x64 Native Tools Command Prompt for VS**.
 
-`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
+`New-TuskSupportClient.ps1` упаковывает этот EXE + `tuskdesk-lock.json` + `install.ps1` в текущий offline IExpress/Tauri wrapper и пишет AGPL-архив. Временный TLS/clone сбой к `github.com/rustdesk/rustdesk` при AGPL не отменяет уже собранный EXE (см. `-SkipAgplArchive` выше). Окно установщика при отсутствии артефакта само вызывает `client\ui\scripts\Build-TuskSupport.ps1` (Node.js 20+, Rust, MSVC/lld). Пароль хранится в `C:\ProgramData\Tuskdesk`.
 
 ### CI (GitHub Actions)
 
