@@ -44,7 +44,7 @@ GitHub Actions собирает **окно установщика (Tauri)** и *
 | --- | --- |
 | `TUSKDESK_SERVER_IP` | публичный IPv4 VPS |
 | `TUSKDESK_PUBLIC_KEY` | строка из `data/id_ed25519.pub` |
-| `TUSKDESK_ENGINEER_ID` | whitelist ID (нужен для **customer** packs) |
+| `TUSKDESK_ENGINEER_ID` | whitelist ID(s), comma-separated OK (нужен для **customer** packs) |
 | `TUSKDESK_VENDOR_URL` | (опционально) HTTP(S) URL готового `tuskdesk-*-x86_64.exe`, если нет cache. CI качает через **`Invoke-WebRequest`** (не `gh` / не `curl`). Для **private** GitHub Release ставьте **API asset URL**: `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` — workflow добавляет `Authorization: Bearer ${{ github.token }}` и `Accept: application/octet-stream`. `browser_download_url` (`…/releases/download/…`) для private repo с `IWR` обычно **не** работает. Внешний URL без auth (SAS и т.п.) тоже ок. Пример: release tag `vendor-0.2.0` (CI vendor, не клиентский инсталлятор). |
 
 Если secrets **не** заданы, packer печёт placeholder:

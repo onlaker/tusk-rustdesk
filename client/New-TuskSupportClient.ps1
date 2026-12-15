@@ -68,11 +68,33 @@ $ServerIp = ([string]$ServerIp).Trim()
 $PublicKey = ([string]$PublicKey).Trim()
 $EngineerId = ([string]$EngineerId).Trim()
 
+function Normalize-EngineerIdList([string]$Raw) {
+    if ($null -eq $Raw) { return '' }
+    $text = ([string]$Raw).Trim()
+    if (-not $text) { return '' }
+    $ids = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    foreach ($part in $text.Split(',')) {
+        $id = ([string]$part).Trim()
+        if (-not $id) { continue }
+        if ($id -notmatch '^[0-9A-Za-z]{6,32}$') {
+            throw ("-EngineerId: each ID must be 6-32 alphanumeric chars, no '*'. Bad token: '{0}'." -f $id)
+        }
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        [void]$ids.Add($id)
+    }
+    if ($ids.Count -eq 0) {
+        throw ("-EngineerId: no IDs after comma-split. Raw: '{0}'." -f $text)
+    }
+    return ($ids -join ',')
+}
+
 $usage = @'
 Обязательные параметры упаковки Tuskdesk (args или client\tusk-support.client.json):
   -ServerIp   публичный IPv4 VPS (не 127.0.0.1 / 0.0.0.0)
   -PublicKey  одна строка из data\id_ed25519.pub (не приватный id_ed25519)
-  -EngineerId один RustDesk ID инженера (только Role=customer; белый список)
+  -EngineerId один или несколько RustDesk ID через запятую (только Role=customer; белый список)
   -Language   ru (по умолчанию) или en (China / English pack)
   -Role       customer (по умолчанию) или engineer (без whitelist и без ID/password card)
   -SkipAgplArchive  только EXE (пропуск AGPL zip; при TLS/clone сбое к github.com)
@@ -80,6 +102,8 @@ $usage = @'
 Примеры:
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "ваш-id"
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
+    -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "id1,id2"
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
     -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "your-id" -Language en
   powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
@@ -117,8 +141,12 @@ try {
 if ($keyBytes.Length -ne 32) {
     throw ("-PublicKey должен декодироваться в 32 байта (файл id_ed25519.pub, не id_ed25519).`n{0}" -f $usage)
 }
-if (-not $IsEngineer -and $EngineerId -notmatch '^[0-9A-Za-z]{6,32}$') {
-    throw ("-EngineerId: один RustDesk ID инженера, буквы и цифры 6-32 символа, без запятых и '*'. Сейчас: '{0}'.`n{1}" -f $EngineerId, $usage)
+if (-not $IsEngineer) {
+    try {
+        $EngineerId = Normalize-EngineerIdList $EngineerId
+    } catch {
+        throw ("{0}`n{1}" -f $_.Exception.Message, $usage)
+    }
 }
 
 $templatePath = Join-Path $Root 'install.ps1'

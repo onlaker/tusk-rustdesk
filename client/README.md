@@ -6,7 +6,7 @@ Builds one offline Windows EXE. Bakes `ServerIp`, `PublicKey`, optional `Enginee
 
 | Role | Flag | EngineerId | Whitelist | Desktop ID/password card | Permanent password flow |
 |------|------|------------|-----------|--------------------------|-------------------------|
-| Customer (default) | omit or `-Role customer` | required | yes | yes | yes |
+| Customer (default) | omit or `-Role customer` | required (one ID or `id1,id2`) | yes | yes | yes |
 | Engineer | `-Role engineer` | not required (ignored if passed) | no | no | no |
 
 Both roles still bake `tuskdesk-lock.json` (server + key) for locked rendezvous.
@@ -51,6 +51,7 @@ Do not invent real ServerIp / keys. Use your VPS public IP and `data\id_ed25519.
 
 ```powershell
 # Customer RU (default) — site pack with whitelist + ID/password card
+# Several engineers: -EngineerId "id1,id2" (spaces around commas OK)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp 203.0.113.10 -PublicKey "...." -EngineerId "yourEngineerId"
 
@@ -73,7 +74,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 If AGPL packaging fails after the EXE is already written to `client\dist\`, the packer warns and still exits successfully. Rebuild the zip later with `.\client\scripts\New-AgplArchive.ps1` (reuses `%SystemDrive%\tuskdesk-build\rustdesk-1.5.4` when the pin matches).
 
-Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"` and `"role": "engineer"` in addition to `serverIp` / `publicKey` / `engineerId`.
+Optional JSON (`client\tusk-support.client.json`) may include `"language": "en"` and `"role": "engineer"` in addition to `serverIp` / `publicKey` / `engineerId` (string; comma-separated IDs allowed).
 
 ## What becomes English with `-Language en`
 
