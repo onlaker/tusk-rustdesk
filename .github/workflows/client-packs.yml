@@ -321,14 +321,13 @@ jobs:
           path: client/dist/ci-status/PACK_SKIPPED-${{ matrix.pack }}.txt
           retention-days: 7
 
-      - name: Pack EXE
+      # CI always bakes TEST-NET placeholders. Never inject site secrets into uploaded
+      # Actions artifacts (public-repo reachable). Production packs: local only.
+      - name: Pack EXE (placeholder bake)
         id: pack
         if: steps.vendor.outputs.available == 'true'
         shell: pwsh
         env:
-          SECRET_IP: ${{ secrets.TUSKDESK_SERVER_IP }}
-          SECRET_KEY: ${{ secrets.TUSKDESK_PUBLIC_KEY }}
-          SECRET_ENG: ${{ secrets.TUSKDESK_ENGINEER_ID }}
           MATRIX_PACK: ${{ matrix.pack }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -343,25 +342,14 @@ jobs:
             default { throw "Unknown matrix pack: $($env:MATRIX_PACK)" }
           }
 
-          $usingSecrets = $false
-          $serverIp = '203.0.113.10'
+          # Fixed CI placeholders — not production site material.
+          $serverIp = '203.0.113.10'  # TEST-NET
           # 32 zero bytes — valid Base64 length for packager checks; NOT a real VPS key.
           $publicKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
           $engineerId = 'CIENG01'
 
-          if ($env:SECRET_IP -and $env:SECRET_KEY) {
-            $serverIp = $env:SECRET_IP.Trim()
-            $publicKey = $env:SECRET_KEY.Trim()
-            $usingSecrets = $true
-            if ($role -eq 'customer') {
-              if (-not $env:SECRET_ENG) {
-                throw 'TUSKDESK_ENGINEER_ID secret required for customer packs when ServerIp/PublicKey secrets are set.'
-              }
-              $engineerId = $env:SECRET_ENG.Trim()
-            }
-          } else {
-            Write-Host '::warning::Using placeholder ServerIp/PublicKey (TEST-NET / zero key). Set TUSKDESK_* secrets for site packs.'
-          }
+          Write-Host 'CI pack uses placeholders only (TEST-NET / zero key / CIENG01).'
+          Write-Host 'Site packs (real IP/key/engineer id): build locally with New-TuskSupportClient.ps1 or client JSON — never via Actions artifacts.'
 
           $args = @(
             '-NoProfile', '-ExecutionPolicy', 'Bypass',
@@ -389,12 +377,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $out)) { throw "Missing packed EXE: $out" }
 
           "exe_name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          if ($usingSecrets) {
-            "using_secrets=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          } else {
-            "using_secrets=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          }
-          Write-Host "Packed $out (secrets=$usingSecrets)"
+          Write-Host "Packed $out (ci-placeholder)"
 
       - name: AGPL source zip (first matrix leg only)
         if: steps.vendor.outputs.available == 'true' && matrix.pack == fromJson(needs.detect.outputs.packs)[0]
@@ -403,23 +386,14 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File .\client\scripts\New-AgplArchive.ps1 -OutDir .\client\dist
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload packed EXE (placeholder bake)
-        if: steps.vendor.outputs.available == 'true' && steps.pack.outputs.using_secrets != 'true'
+      - name: Upload packed EXE (ci-placeholder)
+        if: steps.vendor.outputs.available == 'true' && steps.pack.outputs.exe_name != ''
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.pack.outputs.exe_name }}-ci-placeholder
           path: client/dist/${{ steps.pack.outputs.exe_name }}
           if-no-files-found: error
           retention-days: 14
-
-      - name: Upload packed EXE (secret bake)
-        if: steps.vendor.outputs.available == 'true' && steps.pack.outputs.using_secrets == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.pack.outputs.exe_name }}
-          path: client/dist/${{ steps.pack.outputs.exe_name }}
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Upload AGPL archive
         if: steps.vendor.outputs.available == 'true' && matrix.pack == fromJson(needs.detect.outputs.packs)[0]
@@ -454,5 +428,5 @@ jobs:
             echo ""
             echo "Path → EXE matrix and limitations: \`client/ci/README.md\`"
             echo ""
-            echo "Artifacts use clear names (\`Tuskdesk-en.exe\`, …). Placeholder bakes are suffixed \`*-ci-placeholder\`."
+            echo "CI uploads **placeholder** packs only (\`*-ci-placeholder\`). Site IP/key/engineer id are **never** baked in Actions — pack locally for production."
           } >> "$GITHUB_STEP_SUMMARY"

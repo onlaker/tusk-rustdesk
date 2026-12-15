@@ -43,7 +43,8 @@ Install progress/result bridge files live in `C:\Users\Public\Tuskdesk\ui\` (sha
 ## CI packs (Anna)
 
 Selective GitHub Actions rebuild EXEs from path filters (EN-only / engineer-only / all).  
-See **`client/ci/README.md`** for the path→EXE matrix, secrets, and what still needs a local vendor Flutter build.
+CI always bakes **TEST-NET placeholders** (`*-ci-placeholder` artifacts) — never site IP/key/engineer id.  
+Production packs stay local (this section below / client JSON). See **`client/ci/README.md`** for the path→EXE matrix, vendor URL secret, and Flutter vendor notes.
 
 ## Pack examples (Anna)
 

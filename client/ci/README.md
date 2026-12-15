@@ -38,24 +38,25 @@ GitHub Actions собирает **окно установщика (Tauri)** и *
 
 ## Secrets / placeholders
 
-В **публичные** артефакты нельзя зашивать боевой IP/ключ.
+**CI всегда печёт только placeholders** и заливает артефакты `*-ci-placeholder`. Боевой IP / ключ / engineer id в Actions **не** подставляются — даже если в репозитории когда-то лежали secrets `TUSKDESK_SERVER_IP` / `TUSKDESK_PUBLIC_KEY` / `TUSKDESK_ENGINEER_ID` (workflow их больше не читает). После публикации репо артефакты Actions широко доступны; site packs остаются **локальными / private**.
 
-| Secret | Зачем |
-| --- | --- |
-| `TUSKDESK_SERVER_IP` | публичный IPv4 VPS |
-| `TUSKDESK_PUBLIC_KEY` | строка из `data/id_ed25519.pub` |
-| `TUSKDESK_ENGINEER_ID` | whitelist ID(s), comma-separated OK (нужен для **customer** packs) |
-| `TUSKDESK_VENDOR_URL` | (опционально) HTTP(S) URL готового `tuskdesk-*-x86_64.exe`, если нет cache. CI качает через **`Invoke-WebRequest`** (не `gh` / не `curl`). Для **private** GitHub Release ставьте **API asset URL**: `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` — workflow добавляет `Authorization: Bearer ${{ github.token }}` и `Accept: application/octet-stream`. `browser_download_url` (`…/releases/download/…`) для private repo с `IWR` обычно **не** работает. Внешний URL без auth (SAS и т.п.) тоже ок. Пример: release tag `vendor-0.2.0` (CI vendor, не клиентский инсталлятор). |
-
-Если secrets **не** заданы, packer печёт placeholder:
+Placeholder bake (всегда в CI):
 
 - IP `203.0.113.10` (TEST-NET)
 - PublicKey = Base64 от 32 нулевых байт
 - EngineerId `CIENG01`
 
-Артефакты тогда называются `Tuskdesk-en.exe-ci-placeholder` и т.п. — **не для площадки**.
+Артефакты: `Tuskdesk-en.exe-ci-placeholder` и т.п. — **не для площадки**.
 
-Если secrets заданы в **public** репозитории, артефакты Actions всё равно скачиваемы с правами на Actions — для боя лучше private repo или локальная упаковка Анны.
+| Secret | Зачем |
+| --- | --- |
+| `TUSKDESK_VENDOR_URL` | (опционально) HTTP(S) URL готового `tuskdesk-*-x86_64.exe`, если нет cache. CI качает через **`Invoke-WebRequest`** (не `gh` / не `curl`). Для **private** GitHub Release ставьте **API asset URL**: `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` — workflow добавляет `Authorization: Bearer ${{ github.token }}` и `Accept: application/octet-stream`. `browser_download_url` (`…/releases/download/…`) для private repo с `IWR` обычно **не** работает. Внешний URL без auth (SAS и т.п.) тоже ок. Пример: release tag `vendor-0.2.0` (CI vendor, не клиентский инсталлятор). Значение только через `${{ secrets.TUSKDESK_VENDOR_URL }}` — никогда inline в YAML. |
+
+### Боевые packs (площадка) — только локально
+
+Собирайте на машине Анны / private runner с client JSON или аргументами packager (`New-TuskSupportClient.ps1 -ServerIp … -PublicKey … -EngineerId …`). Не загружайте получившиеся EXE в публичные Actions artifacts.
+
+Опционально: удалите неиспользуемые repo secrets `TUSKDESK_SERVER_IP` / `TUSKDESK_PUBLIC_KEY` / `TUSKDESK_ENGINEER_ID`, если они ещё заданы — CI их игнорирует.
 
 ## Vendor (Flutter) — честно
 
