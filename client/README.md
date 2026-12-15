@@ -40,6 +40,10 @@ The Tauri setup window reads language/role from, in order: `--lang` / `--role` l
 
 Install progress/result bridge files live in `C:\Users\Public\Tuskdesk\ui\` (shared by the elevated installer and the Tauri window).
 
+## Coexistence with stock RustDesk
+
+`APP_NAME=Tuskdesk` already isolates install dir, service, firewall rules, AppData/`LocalService` TOMLs, IPC pipes, and tray mutex from stock RustDesk. The offline installer therefore **installs beside** an existing RustDesk install (does not uninstall or rewrite it). Re-running Tuskdesk when both are present still upgrades/configures only Tuskdesk.
+
 ## CI packs (Anna)
 
 Selective GitHub Actions rebuild EXEs from path filters (EN-only / engineer-only / all).  
