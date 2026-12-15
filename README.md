@@ -102,7 +102,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 
 ### CI (GitHub Actions)
 
-На изменения client/UI packer'а workflow **Client packs** выборочно пересобирает EXE (EN-only / engineer-only / все) через path filters. Tauri setup собирается на `windows-latest`. Полный Flutter vendor (`Build-Tuskdesk.ps1`) — отдельный workflow **Vendor overlay** (вручную или с repo variable `TUSKDESK_CI_VENDOR=1`); без готового `client/vendor/*.exe` (cache / secret `TUSKDESK_VENDOR_URL`) упаковка в CI пропускается. Боевые IP/ключ в публичные артефакты не кладём — placeholders или secrets `TUSKDESK_*`. Подробно для Анны: `client/ci/README.md`.
+На изменения client/UI packer'а workflow **Client packs** выборочно пересобирает EXE (EN-only / engineer-only / все) через path filters. Tauri setup собирается на `windows-latest`. Полный Flutter vendor (`Build-Tuskdesk.ps1`) — отдельный workflow **Vendor overlay** (вручную или с repo variable `TUSKDESK_CI_VENDOR=1`); без готового `client/vendor/*.exe` (cache / secret `TUSKDESK_VENDOR_URL`) упаковка в CI пропускается. CI печёт только TEST-NET placeholders (`*-ci-placeholder`); боевые IP/ключ/engineer id — только локальная упаковка, не Actions artifacts. Подробно для Анны: `client/ci/README.md`.
 
 ### Поведение установщика
 
