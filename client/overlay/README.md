@@ -85,7 +85,7 @@ where cl
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp <публичный-IPv4-VPS> `
   -PublicKey "<строка-из-data\id_ed25519.pub>" `
-  -EngineerId "<ваш-rustdesk-id>"
+  -EngineerId "<ваш-rustdesk-id>"   # или "id1,id2"
 
 # Engineer — без whitelist / без ID+password card
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `

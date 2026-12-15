@@ -27,6 +27,29 @@ function Resolve-ClientRole([string]$Raw) {
     if ($v -eq 'engineer') { return 'engineer' }
     return 'customer'
 }
+# RustDesk id-whitelist: one or more IDs, comma-separated (spaces around commas OK).
+# Returns canonical "id1,id2" (no spaces). Empty raw -> ''. Invalid token throws.
+function Normalize-EngineerIdList([string]$Raw) {
+    if ($null -eq $Raw) { return '' }
+    $text = ([string]$Raw).Trim()
+    if (-not $text) { return '' }
+    $ids = New-Object System.Collections.Generic.List[string]
+    $seen = @{}
+    foreach ($part in $text.Split(',')) {
+        $id = ([string]$part).Trim()
+        if (-not $id) { continue }
+        if ($id -notmatch '^[0-9A-Za-z]{6,32}$') {
+            throw ("EngineerId: each ID must be 6-32 alphanumeric chars, no '*'. Bad token: '{0}' (raw: '{1}')." -f $id, $text)
+        }
+        if ($seen.ContainsKey($id)) { continue }
+        $seen[$id] = $true
+        [void]$ids.Add($id)
+    }
+    if ($ids.Count -eq 0) {
+        throw ("EngineerId: no IDs after comma-split. Raw: '{0}'." -f $text)
+    }
+    return ($ids -join ',')
+}
 
 function Get-UiStrings([string]$Lang) {
     if ($Lang -eq 'en') {
@@ -849,7 +872,8 @@ function Set-SupportOptions {
         # Engineer pack: locked rendezvous only. Do not set site whitelist / permanent-password flow.
         Set-RdOption 'id-whitelist' ''
     } else {
-        Set-RdOption 'id-whitelist' $EngineerId
+        $whitelist = Normalize-EngineerIdList $EngineerId
+        Set-RdOption 'id-whitelist' $whitelist
         Set-RdOption 'approve-mode' 'password'
         Set-RdOption 'verification-method' 'use-permanent-password'
     }
@@ -864,7 +888,7 @@ function Assert-Options {
     }
     $names = @('custom-rendezvous-server', 'relay-server', 'key')
     if (-not $script:IsEngineer) {
-        $expect['id-whitelist'] = $EngineerId
+        $expect['id-whitelist'] = (Normalize-EngineerIdList $EngineerId)
         $expect['approve-mode'] = 'password'
         $expect['verification-method'] = 'use-permanent-password'
         $names += @('id-whitelist', 'approve-mode', 'verification-method')
@@ -1217,6 +1241,27 @@ function Invoke-SelfTest {
     Assert-equal 'role-default' (Resolve-ClientRole '__CLIENT_ROLE__') 'customer'
     Assert-equal 'role-customer' (Resolve-ClientRole 'customer') 'customer'
     Assert-equal 'role-engineer' (Resolve-ClientRole 'engineer') 'engineer'
+    Assert-equal 'engid-single' (Normalize-EngineerIdList 'CIENG01') 'CIENG01'
+    Assert-equal 'engid-multi' (Normalize-EngineerIdList '1394685217, 378658388') '1394685217,378658388'
+    Assert-equal 'engid-trim-spaces' (Normalize-EngineerIdList '  abcdef , ghijkl  ') 'abcdef,ghijkl'
+    Assert-equal 'engid-dedupe' (Normalize-EngineerIdList 'abcdef,abcdef,ghijkl') 'abcdef,ghijkl'
+    Assert-equal 'engid-empty' (Normalize-EngineerIdList '') ''
+    Assert-equal 'engid-skip-empty-parts' (Normalize-EngineerIdList 'abcdef,,ghijkl') 'abcdef,ghijkl'
+    try {
+        Normalize-EngineerIdList 'bad*' | Out-Null
+        Write-Host 'FAIL engid-reject-star'
+        $script:SelfTestFailed = $true
+    } catch { }
+    try {
+        Normalize-EngineerIdList 'ab' | Out-Null
+        Write-Host 'FAIL engid-reject-short'
+        $script:SelfTestFailed = $true
+    } catch { }
+    try {
+        Normalize-EngineerIdList ',,,  ,' | Out-Null
+        Write-Host 'FAIL engid-reject-empty-list'
+        $script:SelfTestFailed = $true
+    } catch { }
     Assert-equal 'strings-en-desktop' ((Get-UiStrings 'en').DesktopFile) 'Tusk Support Access.txt'
     Assert-equal 'strings-ru-desktop' ((Get-UiStrings 'ru').DesktopFile) 'Доступ для ТАСК.txt'
     Assert-equal 'strings-en-eng-title' ((Get-UiStrings 'en').WindowTitleEngineer) 'Tuskdesk engineer'

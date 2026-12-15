@@ -47,7 +47,7 @@ ss -lntu | grep -E '2111[5-7]'
 | --- | --- |
 | `-ServerIp` | публичный IPv4 VPS (не `127.0.0.1` / `0.0.0.0`) |
 | `-PublicKey` | одна строка из `data\id_ed25519.pub` после `scripts/up.sh` |
-| `-EngineerId` | RustDesk ID инженера (белый список) — **только** для `-Role customer` (по умолчанию) |
+| `-EngineerId` | один или несколько RustDesk ID через запятую (пробелы ок) — белый список; **только** `-Role customer` |
 | `-Language` | `ru` (по умолчанию) или `en` |
 | `-Role` | `customer` (по умолчанию) или `engineer` |
 | `-SkipAgplArchive` | только EXE; пропуск AGPL zip (если clone к github.com падает по TLS/schannel) |
@@ -56,7 +56,7 @@ ss -lntu | grep -E '2111[5-7]'
 # из корня репо; подставьте свои значения (в репозитории их нет)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
 
-# Customer RU (площадка)
+# Customer RU (площадка); несколько инженеров: -EngineerId "id1,id2"
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 `
   -ServerIp <публичный-IPv4-VPS> `
   -PublicKey "<строка-из-data\id_ed25519.pub>" `
