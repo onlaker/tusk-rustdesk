@@ -858,33 +858,105 @@ if (Test-Path -LiteralPath $portableCmake) {
     Write-Host ('Portable CMake: {0} (generator={1})' -f $portableCmake, $env:TUSKDESK_CMAKE_GENERATOR)
 }
 
+function Format-GitNetworkFailure([string]$Operation, [int]$ExitCode, [string]$Detail = '') {
+    $hint = @'
+Git could not reach the upstream RustDesk repository (often a transient
+schannel / SSL/TLS handshake failure on Windows).
+
+Checks:
+  git ls-remote https://github.com/rustdesk/rustdesk.git HEAD
+  # or retry later / from a network that can reach github.com
+
+If you only need the site EXE (AGPL zip can wait):
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClient.ps1 ... -SkipAgplArchive
+
+Reuse an existing ASCII checkout instead of recloning:
+  # default tree: %SystemDrive%\tuskdesk-build\rustdesk-<tag>\rustdesk
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1 -SkipClone
+  # or set -WorkRoot / $env:TUSKDESK_BUILD_ROOT to that tree's parent
+'@
+    $detailLine = if ([string]::IsNullOrWhiteSpace($Detail)) { '' } else { "`nDetail: $Detail" }
+    return ("git {0} failed (exit {1}).{2}`n`n{3}" -f $Operation, $ExitCode, $detailLine, $hint)
+}
+
+function Invoke-GitRetry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][scriptblock]$Action,
+        [int]$MaxAttempts = 3,
+        [int]$DelaySeconds = 5
+    )
+    $attempt = 0
+    $lastCode = -1
+    $lastOut = ''
+    while ($attempt -lt $MaxAttempts) {
+        $attempt++
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            # Capture exit code before formatting output — piping can clear LASTEXITCODE.
+            $raw = & $Action 2>&1
+            $lastCode = $LASTEXITCODE
+            if ($null -eq $lastCode) { $lastCode = 0 }
+            $lastOut = ($raw | Out-String)
+        } catch {
+            $lastOut = $_.Exception.Message
+            $lastCode = 1
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        if ($lastCode -eq 0) {
+            if ($lastOut.Trim()) { Write-Host $lastOut.Trim() }
+            return
+        }
+        $preview = ($lastOut -replace '\s+', ' ').Trim()
+        if ($preview.Length -gt 240) { $preview = $preview.Substring(0, 240) + '...' }
+        if ($attempt -ge $MaxAttempts) {
+            throw (Format-GitNetworkFailure $Label $lastCode $preview)
+        }
+        Write-Warning ("git {0} failed (exit {1}), attempt {2}/{3}: {4}" -f $Label, $lastCode, $attempt, $MaxAttempts, $preview)
+        Write-Warning ("Retrying in {0}s..." -f $DelaySeconds)
+        Start-Sleep -Seconds $DelaySeconds
+    }
+}
+
 if (-not $SkipClone) {
-    if (Test-Path -LiteralPath (Join-Path $repo '.git')) {
-        Push-Location $repo
-        try {
-            git fetch --tags origin
-            git checkout --force $pin.upstream_tag
-            git submodule update --init --recursive
-            git reset --hard $pin.upstream_commit
-            git submodule update --init --recursive
-        } finally {
-            Pop-Location
-        }
+    $gitDir = Join-Path $repo '.git'
+    if (Test-Path -LiteralPath $gitDir) {
+        Write-Host ("Updating existing checkout: {0}" -f $repo)
+        Invoke-GitRetry -Label 'fetch --tags' -Action { git -C $repo fetch --tags origin }
+        Invoke-GitRetry -Label 'checkout tag' -Action { git -C $repo checkout --force $pin.upstream_tag }
+        Invoke-GitRetry -Label 'submodule update' -Action { git -C $repo submodule update --init --recursive }
+        Invoke-GitRetry -Label 'reset --hard pin' -Action { git -C $repo reset --hard $pin.upstream_commit }
+        Invoke-GitRetry -Label 'submodule update (post-reset)' -Action { git -C $repo submodule update --init --recursive }
     } else {
-        git clone --depth 1 --branch $pin.upstream_tag $pin.upstream_repo $repo
-        Push-Location $repo
-        try {
-            git fetch --depth 1 origin $pin.upstream_commit
-            git checkout --force $pin.upstream_commit
-            git submodule update --init --recursive
-        } finally {
-            Pop-Location
+        if (Test-Path -LiteralPath $repo) {
+            Write-Warning ("Removing incomplete checkout (no .git): {0}" -f $repo)
+            Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
         }
+        Write-Host ("Cloning {0} @ {1} -> {2}" -f $pin.upstream_repo, $pin.upstream_tag, $repo)
+        Invoke-GitRetry -Label 'clone' -Action {
+            if (Test-Path -LiteralPath $repo) {
+                Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            git clone --depth 1 --branch $pin.upstream_tag $pin.upstream_repo $repo
+        }
+        if (-not (Test-Path -LiteralPath $gitDir)) {
+            throw (Format-GitNetworkFailure 'clone' 128 ("checkout missing after clone: {0}" -f $repo))
+        }
+        Invoke-GitRetry -Label 'fetch pin commit' -Action { git -C $repo fetch --depth 1 origin $pin.upstream_commit }
+        Invoke-GitRetry -Label 'checkout pin' -Action { git -C $repo checkout --force $pin.upstream_commit }
+        Invoke-GitRetry -Label 'submodule update' -Action { git -C $repo submodule update --init --recursive }
     }
     $head = (git -C $repo rev-parse HEAD).Trim()
     if ($head -ne $pin.upstream_commit) {
         throw "Pinned commit mismatch: HEAD=$head expected=$($pin.upstream_commit)"
     }
+} else {
+    if (-not (Test-Path -LiteralPath (Join-Path $repo '.git'))) {
+        throw ("-SkipClone set but no git checkout at {0}. Clone once, or omit -SkipClone." -f $repo)
+    }
+    Write-Host ("SkipClone: reusing existing tree {0}" -f $repo)
 }
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
