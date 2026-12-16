@@ -1,16 +1,19 @@
-# RustDesk OSS на VPS Support Hub. Отдельный проект Compose, не сеть Hub.
-# PlanetaHost подтвердил relay 2026-12-07. Порты опубликованы на 0.0.0.0.
-# Веб-порты 21118 и 21119 намеренно не публикуются.
+# Tuskdesk protected hbbs/hbbr. Separate Compose project, not the Hub network.
+# Cutover replaces the open 1.1.16 image on the same ports 21115-21117.
+# Activation HTTPS is separate, default 8443. Ports 21118, 21119, and 21114 stay unpublished.
 
 name: rustdesk
 
 services:
   hbbs:
     container_name: rustdesk-hbbs
-    image: rustdesk/rustdesk-server:1.1.16@sha256:5c5d42feed1c85c54ffebaaf478dc2551e3efbab1b9ea97bc8bed5815f8c1d54
+    build: ./server
+    image: tuskdesk/rustdesk-server:0.3.0
     command: ["hbbs", "-k", "_"]
     environment:
-      ALWAYS_USE_RELAY: "N"
+      ALWAYS_USE_RELAY: "Y"
+      TUSKDESK_REGISTRY: /root/devices.sqlite
+      TUSKDESK_GRANT_KEY: /root/grant_ed25519
     volumes:
       - ./data:/root
     networks:
@@ -22,8 +25,6 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
     logging:
       driver: json-file
       options:
@@ -32,12 +33,14 @@ services:
 
   hbbr:
     container_name: rustdesk-hbbr
-    image: rustdesk/rustdesk-server:1.1.16@sha256:5c5d42feed1c85c54ffebaaf478dc2551e3efbab1b9ea97bc8bed5815f8c1d54
+    image: tuskdesk/rustdesk-server:0.3.0
     command: ["hbbr", "-k", "_"]
     environment:
       TOTAL_BANDWIDTH: "40"
       SINGLE_BANDWIDTH: "40"
       LIMIT_SPEED: "40"
+      TUSKDESK_REGISTRY: /root/devices.sqlite
+      TUSKDESK_GRANT_KEY: /root/grant_ed25519
     volumes:
       - ./data:/root
     networks:
@@ -51,8 +54,34 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  activation:
+    container_name: rustdesk-activation
+    image: tuskdesk/rustdesk-server:0.3.0
+    command: ["tuskdesk-auth", "serve"]
+    environment:
+      TUSKDESK_REGISTRY: /root/devices.sqlite
+      TUSKDESK_TLS_CERT: /root/tls/cert.pem
+      TUSKDESK_TLS_KEY: /root/tls/key.pem
+      TUSKDESK_ACTIVATION_BIND: "0.0.0.0:8443"
+    volumes:
+      - ./data:/root
+    networks:
+      - rustdesk
+    ports:
+      - "0.0.0.0:8443:8443"
+    depends_on:
+      - hbbs
+    profiles:
+      - relay
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging:
       driver: json-file
       options:

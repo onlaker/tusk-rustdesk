@@ -174,6 +174,7 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [launching, setLaunching] = useState(false);
+  const [activationCode, setActivationCode] = useState("");
   const [watch, setWatch] = useState(false);
   const baselineRef = useRef<number | null>(null);
   const baselineLenRef = useRef<number | null>(null);
@@ -300,7 +301,7 @@ export function App() {
     begunAtRef.current = Date.now();
     setPhase("progress");
     try {
-      const begun = await invoke<BeginPayload>("begin_install");
+      const begun = await invoke<BeginPayload>("begin_install", { code: activationCode });
       baselineRef.current = begun.result_mtime_ms;
       baselineLenRef.current = begun.result_len;
       // Prefer payload clock when present; otherwise treat any written_at as post-begin.
@@ -398,7 +399,16 @@ export function App() {
               <article className="card">
                 <p>{t.cardBody}</p>
                 <p className="note note-warn">{t.adminNote}</p>
-                <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching}>
+                <label className="note" htmlFor="activation-code">{t.activationLabel}</label>
+                <input
+                  id="activation-code"
+                  value={activationCode}
+                  onChange={(event) => setActivationCode(event.target.value.trim())}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={t.activationPlaceholder}
+                />
+                <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching || activationCode.length !== 128}>
                   {t.installButton}
                 </button>
               </article>

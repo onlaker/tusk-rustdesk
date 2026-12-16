@@ -28,6 +28,7 @@ check hbbs 21115 tcp
 check hbbs 21116 tcp
 check hbbs 21116 udp
 check hbbr 21117 tcp
+check activation 8443 tcp
 
 if [ "$fail" -ne 0 ]; then
   exit 1

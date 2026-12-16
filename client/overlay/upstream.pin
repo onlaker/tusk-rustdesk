@@ -1,8 +1,8 @@
-# Pinned upstream for Tuskdesk 0.2.0 overlay rebuild.
+# Pinned upstream for Tuskdesk 0.3.0 overlay rebuild.
 # Do not float to nightly. Bump only with a deliberate retarget + retest.
 
 product_name=Tuskdesk
-product_version=0.2.0
+product_version=0.3.0
 
 upstream_repo=https://github.com/rustdesk/rustdesk
 upstream_tag=1.5.4
@@ -21,7 +21,7 @@ rust_webm_commit=d2c4d3ac133c7b0e4c0f656da710b48391981e64
 flutter_rust_bridge_codegen_version=1.80.1
 cargo_expand_version=1.0.95
 
-# Protocol / RustDesk version string stays upstream (must not become 0.2.0).
+# Protocol / RustDesk version string stays upstream (must not become 0.3.0).
 upstream_version=1.5.4
 
 # Windows release EXE used only as a hash reference while the overlay binary

@@ -1,6 +1,6 @@
 [package]
 name = "tusk-support-setup"
-version = "0.2.0"
+version = "0.3.0"
 description = "Tuskdesk installer (Доступ для ТАСК)"
 authors = ["TuskRobots"]
 edition = "2021"
