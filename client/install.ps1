@@ -82,7 +82,7 @@ function Get-UiStrings([string]$Lang) {
             ResultEngineerFresh = "Tuskdesk {0} is ready for the engineer.`r`n`r`nRendezvous is locked to the Tusk Support server. No site ID/password card and no allow list."
             SetupMissing = 'Tuskdesk setup EXE is missing next to the script.'
             CheckingProduct = 'Checking the installed product.'
-            StockRustDesk = 'This PC has stock RustDesk installed. Uninstall it, then run the Tuskdesk installer again. Side-by-side install is not supported yet.'
+            StockRustDeskBeside = 'Stock RustDesk is already installed. Leaving it in place and installing Tuskdesk beside it.'
             UnexpectedProduct = 'Unexpected product in the Tuskdesk folder: {0}'
             RegistryOrphan = 'Registry lists Tuskdesk, but the program file is missing. Remove leftovers and run the installer again.'
             VersionUnreadable = 'Tuskdesk is installed, but the version could not be read. Install stopped with no changes.'
@@ -136,7 +136,7 @@ function Get-UiStrings([string]$Lang) {
         ResultEngineerFresh = "Tuskdesk {0} готов для инженера.`r`n`r`nRendezvous зафиксирован на сервер ТАСК. Без карточки ID/пароля площадки и без белого списка."
         SetupMissing = 'Рядом со скриптом нет установщика Tuskdesk.'
         CheckingProduct = 'Проверяется установленный продукт.'
-        StockRustDesk = 'На этом компьютере установлен обычный RustDesk. Удалите его, затем снова запустите установщик Tuskdesk. Совместная установка пока не поддерживается.'
+        StockRustDeskBeside = 'На этом компьютере уже установлен обычный RustDesk. Оставляем его и ставим Tuskdesk рядом.'
         UnexpectedProduct = 'Найден неожиданный продукт в каталоге Tuskdesk: {0}'
         RegistryOrphan = 'В реестре есть Tuskdesk, но файл программы не найден. Удалите остатки установки и запустите установщик снова.'
         VersionUnreadable = 'Установлен Tuskdesk, но версию прочитать нельзя. Установка остановлена без изменений.'
@@ -348,7 +348,14 @@ function Resolve-ProductExe([string]$AppDirName, [string]$ExeName) {
 }
 
 function Resolve-TuskdeskExe { return Resolve-ProductExe 'Tuskdesk' 'Tuskdesk.exe' }
-function Resolve-StockRustDeskExe { return Resolve-ProductExe 'RustDesk' 'rustdesk.exe' }
+function Resolve-StockRustDeskExe {
+    # Official installs rename Flutter rustdesk.exe → RustDesk.exe; accept either.
+    foreach ($name in @('RustDesk.exe', 'rustdesk.exe')) {
+        $candidate = Resolve-ProductExe 'RustDesk' $name
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return Resolve-ProductExe 'RustDesk' 'RustDesk.exe'
+}
 
 function Get-UninstallProductName([string]$KeyName) {
     $paths = @(
@@ -1115,7 +1122,11 @@ function Invoke-Install {
     Write-Log ('product-kind ' + $detected.Kind)
 
     if ($detected.Kind -eq 'rustdesk') {
-        throw $script:S.StockRustDesk
+        # Coexistence: APP_NAME=Tuskdesk isolates paths/service/config/IPC from stock RustDesk.
+        # Do not uninstall or modify the existing RustDesk install.
+        Set-Status $script:S.StockRustDeskBeside
+        Write-Log 'stock-rustdesk-beside'
+        $detected = @{ Kind = 'none'; Info = $null }
     }
     if ($detected.Kind -eq 'other') {
         throw ($script:S.UnexpectedProduct -f $detected.Name)
@@ -1484,6 +1495,13 @@ function Invoke-SelfTest {
     Assert-equal 'strings-ru-desktop' ((Get-UiStrings 'ru').DesktopFile) 'Доступ для ТАСК.txt'
     Assert-equal 'strings-en-eng-title' ((Get-UiStrings 'en').WindowTitleEngineer) 'Tuskdesk engineer'
     Assert-equal 'strings-ru-eng-title' ((Get-UiStrings 'ru').WindowTitleEngineer) 'Tuskdesk инженер'
+    Assert-equal 'strings-en-beside' ((Get-UiStrings 'en').StockRustDeskBeside.Contains('beside')) $true
+    Assert-equal 'strings-ru-beside' ((Get-UiStrings 'ru').StockRustDeskBeside.Contains('рядом')) $true
+    # Coexistence unlock: fatal "uninstall stock first" copy must stay gone.
+    if ((Get-UiStrings 'en').ContainsKey('StockRustDesk') -or (Get-UiStrings 'ru').ContainsKey('StockRustDesk')) {
+        Write-Host 'FAIL stock-rustdesk-fatal-string-still-present'
+        $script:SelfTestFailed = $true
+    }
     Assert-equal 'upstream-const' $UpstreamVersion ([version]'1.5.4')
     Assert-Equal 'done' (Test-Done "Done!") $true
     Assert-Equal 'done-noise' (Test-Done "warning`r`nDone!") $true

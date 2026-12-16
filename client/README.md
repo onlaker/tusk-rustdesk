@@ -42,6 +42,10 @@ Install progress/result bridge files live in `C:\Users\Public\Tuskdesk\ui\` (sha
 
 After a successful customer install the installer copies the LocalService host identity (`Tuskdesk.toml` / `Tuskdesk2.toml`, permanent password + `verification-method=use-permanent-password`) onto the interactive user profile so the main window matches the ID/password card. It then starts the Tuskdesk tray and main window so the host can register online.
 
+## Coexistence with stock RustDesk
+
+`APP_NAME=Tuskdesk` already isolates install dir, service, firewall rules, AppData/`LocalService` TOMLs, IPC pipes, and tray mutex from stock RustDesk. The offline installer therefore **installs beside** an existing RustDesk install (does not uninstall or rewrite it). Re-running Tuskdesk when both are present still upgrades/configures only Tuskdesk.
+
 ## CI packs (Anna)
 
 Selective GitHub Actions rebuild EXEs from path filters (EN-only / engineer-only / all).  
