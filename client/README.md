@@ -40,6 +40,8 @@ The Tauri setup window reads language/role from, in order: `--lang` / `--role` l
 
 Install progress/result bridge files live in `C:\Users\Public\Tuskdesk\ui\` (shared by the elevated installer and the Tauri window).
 
+After a successful customer install the installer copies the LocalService host identity (`Tuskdesk.toml` / `Tuskdesk2.toml`, permanent password + `verification-method=use-permanent-password`) onto the interactive user profile so the main window matches the ID/password card. It then starts the Tuskdesk tray and main window so the host can register online.
+
 ## CI packs (Anna)
 
 Selective GitHub Actions rebuild EXEs from path filters (EN-only / engineer-only / all).  

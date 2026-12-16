@@ -93,6 +93,7 @@ function Get-UiStrings([string]$Lang) {
             WritingOptionsEngineer = 'Writing locked server settings.'
             RequestingId = 'Requesting ID.'
             IdNotReceived = 'ID was not received.'
+            IdentityMismatch = 'The live Tuskdesk ID did not match the ID shown after install.'
             WritingPassword = 'Writing the permanent password into the service.'
             ResultAlready = "Tuskdesk {0} is already installed - this is the current version.`r`n`r`nID: {1}`r`nPassword: {2}`r`n`r`nServer and allow list were updated. The program did not need reinstalling."
             ResultFresh = "Remote access for Tusk Support is enabled (Tuskdesk {0}).`r`n`r`nID: {1}`r`nPassword: {2}`r`n`r`nSend these details to us. No other settings are required."
@@ -146,6 +147,7 @@ function Get-UiStrings([string]$Lang) {
         WritingOptionsEngineer = 'Записывается lock сервера.'
         RequestingId = 'Запрашивается ID.'
         IdNotReceived = 'ID не получен.'
+        IdentityMismatch = 'Живой ID Tuskdesk не совпал с ID, показанным после установки.'
         WritingPassword = 'Записывается постоянный пароль в службу.'
         ResultAlready = "Tuskdesk {0} уже установлен - это актуальная версия.`r`n`r`nID: {1}`r`nПароль: {2}`r`n`r`nСервер и белый список обновлены. Переустанавливать программу не пришлось."
         ResultFresh = "Удалённый доступ для ТАСК включён (Tuskdesk {0}).`r`n`r`nID: {1}`r`nПароль: {2}`r`n`r`nОтправьте эти данные нам. Другие настройки не нужны."
@@ -572,10 +574,60 @@ function Set-RdOption([string]$Name, [string]$Value) {
     throw ($script:S.OptionWriteFailed -f $Name)
 }
 
+function Get-TuskdeskProcessList {
+    return @(Get-CimInstance Win32_Process -Filter "Name = 'Tuskdesk.exe'" -ErrorAction SilentlyContinue)
+}
+
+function Test-TuskdeskCommandLinesVisible {
+    foreach ($proc in Get-TuskdeskProcessList) {
+        if ([string]$proc.CommandLine) { return $true }
+    }
+    return $false
+}
+
+function Test-TuskdeskCommandRunning([string]$Needle) {
+    $escaped = [regex]::Escape($Needle)
+    foreach ($proc in Get-TuskdeskProcessList) {
+        $cmd = [string]$proc.CommandLine
+        if ($cmd -and $cmd -match $escaped) { return $true }
+    }
+    return $false
+}
+
+function Wait-HostServer {
+    # Incoming access is served by the SYSTEM --server process (LocalService config).
+    # --get-id without that process can fall back to a different user-session ID.
+    $deadline = (Get-Date).AddSeconds(40)
+    do {
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Running') {
+            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        }
+        if ($svc -and $svc.Status -eq 'Running') {
+            if (Test-TuskdeskCommandRunning '--server') {
+                Write-Log 'host-server-running'
+                return $true
+            }
+            # SYSTEM --server command lines can be hidden; a running service is the Windows host.
+            if ((Test-TuskdeskCommandRunning '--service') -or -not (Test-TuskdeskCommandLinesVisible)) {
+                Write-Log 'host-service-running'
+                return $true
+            }
+        }
+        Start-Sleep -Seconds 1
+        Pump-Ui
+    } while ((Get-Date) -lt $deadline)
+    Write-Log 'host-server-timeout'
+    return $false
+}
+
 function Get-RustDeskId {
+    [void](Wait-HostServer)
     for ($i = 0; $i -lt 20; $i++) {
         $id = (Invoke-Rd @('--get-id')).Trim()
-        if ($id -match '^[0-9A-Za-z]{6,32}$') { return $id }
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        $hostReady = ($svc -and $svc.Status -eq 'Running') -or (Test-TuskdeskCommandRunning '--server')
+        if ($hostReady -and $id -match '^[0-9A-Za-z]{6,32}$') { return $id }
         Start-Sleep -Seconds 1
         Pump-Ui
     }
@@ -612,6 +664,148 @@ function Stop-RustDeskWindows {
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($svc -and $svc.Status -ne 'Running') {
         Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    }
+}
+
+function Get-LocalServiceConfigDir {
+    return 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config'
+}
+
+function Get-InteractiveUserConfigDir {
+    $userName = $null
+    try {
+        $explorers = @(Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue)
+        foreach ($proc in $explorers) {
+            try {
+                $owner = Invoke-CimMethod -InputObject $proc -MethodName GetOwner -ErrorAction Stop
+                if ($owner -and $owner.User -and (@('SYSTEM', 'LOCAL SERVICE', 'NETWORK SERVICE') -notcontains $owner.User)) {
+                    $userName = [string]$owner.User
+                    break
+                }
+            } catch { }
+        }
+    } catch { }
+    if ($userName) {
+        return (Join-Path $env:SystemDrive ('Users\' + $userName + '\AppData\Roaming\Tuskdesk\config'))
+    }
+    return (Join-Path $env:APPDATA 'Tuskdesk\config')
+}
+
+function Set-TomlOption([string]$Path, [string]$Name, [string]$Value) {
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path -LiteralPath $dir)) {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $Path) {
+        foreach ($line in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($line) }
+    }
+    $inOptions = $false
+    $foundOptions = $false
+    $wrote = $false
+    $pattern = '^\s*' + [regex]::Escape($Name) + '\s*='
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $section = $Matches[1].Trim()
+            if ($inOptions -and -not $wrote) {
+                $lines.Insert($i, ("{0} = '{1}'" -f $Name, $Value))
+                $wrote = $true
+                $i++
+            }
+            $inOptions = ($section -eq 'options')
+            if ($inOptions) { $foundOptions = $true }
+            continue
+        }
+        if ($inOptions -and ($line -match $pattern)) {
+            $lines[$i] = ("{0} = '{1}'" -f $Name, $Value)
+            $wrote = $true
+        }
+    }
+    if (-not $foundOptions) {
+        if ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Trim() -ne '') { $lines.Add('') }
+        $lines.Add('[options]')
+        $lines.Add(("{0} = '{1}'" -f $Name, $Value))
+        $wrote = $true
+    } elseif (-not $wrote) {
+        $lines.Add(("{0} = '{1}'" -f $Name, $Value))
+    }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($Path, $lines.ToArray(), $utf8)
+}
+
+function Write-HostSupportOptions {
+    foreach ($dir in @((Get-LocalServiceConfigDir), (Get-InteractiveUserConfigDir))) {
+        if (-not $dir) { continue }
+        $path = Join-Path $dir 'Tuskdesk2.toml'
+        Set-TomlOption $path 'custom-rendezvous-server' $ServerIp
+        Set-TomlOption $path 'relay-server' $ServerIp
+        Set-TomlOption $path 'key' $PublicKey
+        if ($script:IsEngineer) {
+            Set-TomlOption $path 'id-whitelist' ''
+        } else {
+            Set-TomlOption $path 'id-whitelist' (Normalize-EngineerIdList $EngineerId)
+            Set-TomlOption $path 'approve-mode' 'password'
+            Set-TomlOption $path 'verification-method' 'use-permanent-password'
+        }
+        Write-Log ('host-options ' + $path)
+    }
+}
+
+function Sync-HostIdentityToUser {
+    $srcDir = Get-LocalServiceConfigDir
+    $dstDir = Get-InteractiveUserConfigDir
+    if (-not (Test-Path -LiteralPath $srcDir)) {
+        Write-Log 'host-config-missing'
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+    foreach ($name in @('Tuskdesk.toml', 'Tuskdesk2.toml')) {
+        $src = Join-Path $srcDir $name
+        $dst = Join-Path $dstDir $name
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        Write-Log ('identity-sync ' + $name + ' -> ' + $dstDir)
+    }
+}
+
+function Start-TuskdeskClientUi {
+    if (-not $script:ProductExe -or -not (Test-Path -LiteralPath $script:ProductExe)) {
+        $script:ProductExe = Resolve-TuskdeskExe
+    }
+    $exe = $script:ProductExe
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
+        Write-Log 'client-launch-missing-exe'
+        return
+    }
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -ne 'Running') {
+        Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    }
+    $explorer = Join-Path $env:SystemRoot 'explorer.exe'
+    try {
+        if (-not (Test-TuskdeskCommandRunning '--tray')) {
+            $trayLnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup\Tuskdesk Tray.lnk'
+            if ((Test-Path -LiteralPath $explorer) -and (Test-Path -LiteralPath $trayLnk)) {
+                Start-Process -FilePath $explorer -ArgumentList ('"' + $trayLnk + '"') | Out-Null
+            } else {
+                Start-Process -FilePath $exe -ArgumentList '--tray' -WorkingDirectory (Split-Path -Parent $exe) | Out-Null
+            }
+            Write-Log 'tray-started'
+        } else {
+            Write-Log 'tray-already-running'
+        }
+        $desktopLnk = Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Tuskdesk.lnk'
+        if ((Test-Path -LiteralPath $explorer) -and (Test-Path -LiteralPath $desktopLnk)) {
+            Start-Process -FilePath $explorer -ArgumentList ('"' + $desktopLnk + '"') | Out-Null
+        } elseif (Test-Path -LiteralPath $explorer) {
+            Start-Process -FilePath $explorer -ArgumentList ('"' + $exe + '"') | Out-Null
+        } else {
+            Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) | Out-Null
+        }
+        Write-Log 'client-started'
+    } catch {
+        Write-Log ('client-launch-failed ' + $_.Exception.Message)
     }
 }
 
@@ -780,16 +974,19 @@ function Publish-PasswordToService([string]$Password) {
     # Upstream 1.5.4 accepts the incoming password from the plain value in these
     # two files. --password stores a blob the running service does not accept.
     $paths = @(
-        (Join-Path $env:APPDATA 'Tuskdesk\config\Tuskdesk.toml'),
-        'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml'
+        (Join-Path (Get-InteractiveUserConfigDir) 'Tuskdesk.toml'),
+        (Join-Path (Get-LocalServiceConfigDir) 'Tuskdesk.toml')
     )
     foreach ($path in $paths) {
         if ($null -eq (Read-TomlPassword $path)) { throw $script:S.PasswordFieldMissing }
     }
     Stop-RustDeskCompletely
     foreach ($path in $paths) { Write-TomlPassword $path $Password }
+    Write-HostSupportOptions
+    Sync-HostIdentityToUser
     Start-Service -Name $ServiceName
     Wait-ServiceRunning
+    [void](Wait-HostServer)
     $deadline = (Get-Date).AddSeconds(8)
     do {
         $stored = $true
@@ -852,9 +1049,9 @@ function Set-RdUiLanguage {
     # RustDesk 1.5.4 reads UI language from LocalConfig option "lang"
     # (Flutter: mainSetLocalOption), not from Config/--option.
     $paths = @(
-        (Join-Path $env:APPDATA 'Tuskdesk\config\Tuskdesk_local.toml')
+        (Join-Path (Get-InteractiveUserConfigDir) 'Tuskdesk_local.toml')
     )
-    $localService = 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\Tuskdesk\config\Tuskdesk_local.toml'
+    $localService = Join-Path (Get-LocalServiceConfigDir) 'Tuskdesk_local.toml'
     if (Test-Path -LiteralPath (Split-Path -Parent $localService)) {
         $paths += $localService
     }
@@ -972,15 +1169,18 @@ function Invoke-Install {
 
     Write-UiStage 3 'service' $script:S.StageService
     Ensure-Service
+    [void](Wait-HostServer)
 
     Write-UiStage 4 'options' $script:S.StageOptions
     Set-Status $script:S.WritingOptions
     Set-SupportOptions
+    Write-HostSupportOptions
     try {
         Assert-Options
     } catch {
         Write-Log 'options-retry'
         Set-SupportOptions
+        Write-HostSupportOptions
         Assert-Options
     }
 
@@ -988,6 +1188,7 @@ function Invoke-Install {
         Stop-RustDeskWindows
         $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
         if (-not $svc -or $svc.Status -ne 'Running') { throw ($script:S.ServiceStartFailed -f $ProductName) }
+        Sync-HostIdentityToUser
         if ($script:AlreadyCurrent) {
             $text = ($script:S.ResultEngineerAlready -f $installed)
         } else {
@@ -995,6 +1196,7 @@ function Invoke-Install {
         }
         Write-UiResult '' '' 'engineer'
         Write-UiStage 5 'done' $script:S.StageDone
+        Start-TuskdeskClientUi
         Write-Log 'ok-engineer'
         return $text.Trim()
     }
@@ -1011,9 +1213,22 @@ function Invoke-Install {
     Set-Status $script:S.WritingPassword
     $password = Get-SavedPassword
     Publish-PasswordToService $password
+    Set-SupportOptions
+    Write-HostSupportOptions
+    Assert-Options
     Stop-RustDeskWindows
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if (-not $svc -or $svc.Status -ne 'Running') { throw ($script:S.ServiceStartFailed -f $ProductName) }
+
+    $liveId = Get-RustDeskId
+    if ($liveId -notmatch '^[0-9A-Za-z]{6,32}$') { throw $script:S.IdNotReceived }
+    if ($liveId -ne $id) {
+        Write-Log ('id-live-changed ' + $id + ' -> ' + $liveId)
+        $id = $liveId
+        Write-Record 'rustdesk-id.txt' $id
+    }
+    $method = (Invoke-Rd @('--option', 'verification-method')).Trim()
+    if ($method -ne 'use-permanent-password') { throw ($script:S.OptionAssertFailed -f 'verification-method') }
 
     if ($script:AlreadyCurrent) {
         $text = ($script:S.ResultAlready -f $installed, $id, $password)
@@ -1023,6 +1238,9 @@ function Invoke-Install {
     Publish-DesktopCard $text
     Write-UiResult $id $password 'customer'
     Write-UiStage 6 'done' $script:S.StageDone
+    Start-TuskdeskClientUi
+    $afterId = Get-RustDeskId
+    if ($afterId -and $afterId -ne $id) { throw $script:S.IdentityMismatch }
     Write-Log 'ok'
     return $text.Trim()
 }
@@ -1303,6 +1521,18 @@ function Invoke-SelfTest {
             $localText = [System.IO.File]::ReadAllText($localToml)
             if ($localText -notmatch "(?m)^lang = 'ru'\s*$") {
                 Write-Host 'FAIL local-lang-update'
+                $script:SelfTestFailed = $true
+            }
+            Set-TomlOption $localToml 'verification-method' 'use-permanent-password'
+            $optText = [System.IO.File]::ReadAllText($localToml)
+            if ($optText -notmatch "(?m)^verification-method = 'use-permanent-password'\s*$") {
+                Write-Host 'FAIL toml-option-write'
+                $script:SelfTestFailed = $true
+            }
+            Set-TomlOption $localToml 'verification-method' 'use-temporary-password'
+            $optText = [System.IO.File]::ReadAllText($localToml)
+            if ($optText -notmatch "(?m)^verification-method = 'use-temporary-password'\s*$") {
+                Write-Host 'FAIL toml-option-update'
                 $script:SelfTestFailed = $true
             }
         } finally {
