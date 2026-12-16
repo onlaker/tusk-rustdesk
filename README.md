@@ -113,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 | Tuskdesk старше | Upgrade in place |
 | Tuskdesk новее | Стоп с сообщением |
 | Tuskdesk, версию не прочитать | Стоп |
-| Обычный RustDesk | Стоп: удалите RustDesk, затем повторите |
+| Обычный RustDesk | Ставит Tuskdesk рядом (не удаляет и не правит RustDesk) |
 
 Сервер и ключ зашиты в `tuskdesk-lock.json` и поднимаются в `OVERWRITE_SETTINGS` — смена через штатный UI недоступна. In-app auto-update выключен. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4`.
 
@@ -122,7 +122,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
 ### Приёмка (кратко)
 
 1. Чистая Windows → установка → ID/пароль → подключение разрешённого инженера; чужой ID не проходит.
-2. Машина с обычным RustDesk → установщик останавливается с понятным сообщением.
+2. Машина с обычным RustDesk → Tuskdesk ставится рядом; службы/конфиги не пересекаются.
 3. Повтор на уже установленном Tuskdesk 0.2.0 → без переустановки бинарника.
 4. Перезагрузка → п.1 снова.
 5. Сервер ТАСК недоступен → клиент не уходит на публичный RustDesk.
