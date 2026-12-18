@@ -1117,11 +1117,22 @@ function Read-ActivationCode {
     return $code
 }
 
+function Protect-InstallKeyAcl {
+    # SYSTEM + Administrators full; LocalService read. No Users group.
+    # Re-applied on upgrade so older builds that granted Users:(R) are tightened.
+    $path = Join-Path $DataDir 'install.sk'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    & icacls.exe $path /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-19:(R)' | Out-Null
+    & icacls.exe $path /remove:g '*S-1-5-32-545' 2>$null | Out-Null
+    Write-Log 'install-key-acl'
+}
+
 function Invoke-TuskdeskActivation {
     $marker = Join-Path $DataDir 'activation.json'
     $code = Read-ActivationCode
     if ((Test-Path -LiteralPath $marker) -and -not $code) {
         Write-Log 'activation-already'
+        Protect-InstallKeyAcl
         return
     }
     if ($code -notmatch '^[0-9a-f]{128}$') {
@@ -1138,6 +1149,7 @@ function Invoke-TuskdeskActivation {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
         throw $script:S.ActivationFailed
     }
+    Protect-InstallKeyAcl
     Write-Log 'activation-ok'
 }
 

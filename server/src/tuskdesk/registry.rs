@@ -104,9 +104,13 @@ impl Registry {
         pk: &[u8],
         rustdesk_id: &str,
         now: i64,
+        expected_role: &str,
     ) -> Result<Device, String> {
         if pk.len() != 32 {
             return Err("install key must be 32 bytes".into());
+        }
+        if expected_role != "customer" && expected_role != "engineer" {
+            return Err("expected_role must be customer or engineer".into());
         }
         let hash = hash_code(code);
         let mut tx = self.pool.begin().await.map_err(|e| e.to_string())?;
@@ -129,6 +133,13 @@ impl Registry {
             return Err("activation code has expired".into());
         }
         let role: String = row.get("role");
+        // Compare before redeeming so a pack/role mismatch does not burn the code
+        // or leave an active device.
+        if role != expected_role {
+            return Err(format!(
+                "activation role {role} does not match this pack ({expected_role})"
+            ));
+        }
         let label: String = row.get("label");
         let pk_hex = pk_hex(pk);
         let existing = sqlx::query("SELECT status FROM devices WHERE pk_hex = ?")
@@ -143,15 +154,21 @@ impl Registry {
             }
             return Err("this installation was revoked".into());
         }
-        sqlx::query(
-            "UPDATE activation_codes SET used_at = ?, used_pk = ? WHERE code_hash = ? AND used_at IS NULL",
+        // Conditional redeem + device create in one transaction. Only the UPDATE
+        // that actually marks an unused code may proceed to INSERT.
+        let redeemed = sqlx::query(
+            "UPDATE activation_codes SET used_at = ?, used_pk = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at >= ?",
         )
         .bind(now)
         .bind(&pk_hex)
         .bind(&hash)
+        .bind(now)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+        if redeemed.rows_affected() != 1 {
+            return Err("activation code was already used".into());
+        }
         sqlx::query(
             "INSERT INTO devices (pk_hex, role, label, rustdesk_id, status, created_at) VALUES (?, ?, ?, ?, 'active', ?)",
         )
@@ -171,6 +188,24 @@ impl Registry {
             rustdesk_id: rustdesk_id.to_owned(),
             status: "active".into(),
         })
+    }
+
+    /// Whether a code is still unused and unexpired. Used by tests after a rolled-back attempt.
+    pub async fn code_still_open(&self, code: &str, now: i64) -> Result<bool, String> {
+        let hash = hash_code(code);
+        let row = sqlx::query(
+            "SELECT used_at, expires_at FROM activation_codes WHERE code_hash = ?",
+        )
+        .bind(hash)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let used: Option<i64> = row.try_get("used_at").ok().flatten();
+        let expires: i64 = row.get("expires_at");
+        Ok(used.is_none() && now <= expires)
     }
 
     pub async fn device_by_pk(&self, pk: &[u8]) -> Option<Device> {
@@ -285,30 +320,160 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
-    #[hbb_common::tokio::test]
-    async fn code_is_one_time_and_role_comes_from_code() {
-        let dir = std::env::temp_dir().join(format!("tuskdesk-reg-{}", std::process::id()));
+    async fn temp_registry(tag: &str) -> (Registry, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tuskdesk-reg-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("devices.sqlite");
         let _ = std::fs::remove_file(&path);
         let reg = Registry::open_path(path.to_str().unwrap()).await.unwrap();
+        (reg, path)
+    }
+
+    #[hbb_common::tokio::test]
+    async fn code_is_one_time_and_role_comes_from_code() {
+        let (reg, path) = temp_registry("once").await;
         let code = "ab".repeat(64);
         reg.issue_code("engineer", "laptop", &code, 1_000).await.unwrap();
         let pk = [3u8; 32];
-        let device = reg.activate(&code, &pk, "ENG001", 1_010).await.unwrap();
+        let device = reg
+            .activate(&code, &pk, "ENG001", 1_010, "engineer")
+            .await
+            .unwrap();
         assert_eq!(device.role, "engineer");
         assert!(reg.is_active_pk(&pk).await);
-        let again = reg.activate(&code, &[4u8; 32], "", 1_011).await;
+        let again = reg.activate(&code, &[4u8; 32], "", 1_011, "engineer").await;
         assert!(again.is_err());
         let expired = "cd".repeat(64);
         reg.issue_code("customer", "site", &expired, 1_000).await.unwrap();
         let late = reg
-            .activate(&expired, &[5u8; 32], "", 1_000 + CODE_TTL_SECS + 1)
+            .activate(
+                &expired,
+                &[5u8; 32],
+                "",
+                1_000 + CODE_TTL_SECS + 1,
+                "customer",
+            )
             .await;
         assert!(late.unwrap_err().contains("expired"));
         assert!(reg.revoke(&device.pk_hex, 2_000).await.unwrap());
         assert!(!reg.is_active_pk(&pk).await);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[hbb_common::tokio::test]
+    async fn expected_role_mismatch_rejects_without_device_or_burn() {
+        let (reg, path) = temp_registry("role").await;
+        let eng_code = "11".repeat(64);
+        reg.issue_code("engineer", "eng", &eng_code, 1_000)
+            .await
+            .unwrap();
+        let customer_try = reg
+            .activate(&eng_code, &[7u8; 32], "C1", 1_010, "customer")
+            .await;
+        assert!(customer_try.unwrap_err().contains("does not match"));
+        assert!(reg.list_devices().await.unwrap().is_empty());
+        assert!(reg.code_still_open(&eng_code, 1_010).await.unwrap());
+        let eng = reg
+            .activate(&eng_code, &[8u8; 32], "E1", 1_011, "engineer")
+            .await
+            .unwrap();
+        assert_eq!(eng.role, "engineer");
+        assert!(reg.is_active_pk(&[8u8; 32]).await);
+
+        let cust_code = "22".repeat(64);
+        reg.issue_code("customer", "site", &cust_code, 1_000)
+            .await
+            .unwrap();
+        let engineer_try = reg
+            .activate(&cust_code, &[9u8; 32], "E2", 1_012, "engineer")
+            .await;
+        assert!(engineer_try.unwrap_err().contains("does not match"));
+        assert!(reg.code_still_open(&cust_code, 1_012).await.unwrap());
+        let cust = reg
+            .activate(&cust_code, &[10u8; 32], "C2", 1_013, "customer")
+            .await
+            .unwrap();
+        assert_eq!(cust.role, "customer");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[hbb_common::tokio::test]
+    async fn parallel_same_code_yields_one_device() {
+        let (reg, path) = temp_registry("race").await;
+        let reg = Arc::new(reg);
+        let code = "33".repeat(64);
+        reg.issue_code("customer", "race", &code, 1_000)
+            .await
+            .unwrap();
+        let a = {
+            let reg = reg.clone();
+            let code = code.clone();
+            hbb_common::tokio::spawn(async move {
+                reg.activate(&code, &[1u8; 32], "A", 1_010, "customer").await
+            })
+        };
+        let b = {
+            let reg = reg.clone();
+            let code = code.clone();
+            hbb_common::tokio::spawn(async move {
+                reg.activate(&code, &[2u8; 32], "B", 1_010, "customer").await
+            })
+        };
+        let ra = a.await.unwrap();
+        let rb = b.await.unwrap();
+        let oks = [&ra, &rb].iter().filter(|r| r.is_ok()).count();
+        let errs = [&ra, &rb].iter().filter(|r| r.is_err()).count();
+        assert_eq!(oks, 1, "exactly one activation must succeed: {ra:?} {rb:?}");
+        assert_eq!(errs, 1, "exactly one activation must fail: {ra:?} {rb:?}");
+        let devices = reg.list_devices().await.unwrap();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].status, "active");
+        assert!(!reg.code_still_open(&code, 1_010).await.unwrap());
+        let reuse = reg
+            .activate(&code, &[3u8; 32], "C", 1_011, "customer")
+            .await;
+        assert!(reuse.is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[hbb_common::tokio::test]
+    async fn device_insert_failure_rolls_back_code() {
+        let (reg, path) = temp_registry("rollback").await;
+        let code = "44".repeat(64);
+        reg.issue_code("customer", "roll", &code, 1_000)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER fail_device BEFORE INSERT ON devices BEGIN SELECT RAISE(FAIL, 'forced insert failure'); END;",
+        )
+        .execute(&reg.pool)
+        .await
+        .unwrap();
+        let failed = reg
+            .activate(&code, &[11u8; 32], "X", 1_010, "customer")
+            .await;
+        assert!(failed.is_err());
+        assert!(reg.list_devices().await.unwrap().is_empty());
+        assert!(reg.code_still_open(&code, 1_010).await.unwrap());
+        sqlx::query("DROP TRIGGER fail_device")
+            .execute(&reg.pool)
+            .await
+            .unwrap();
+        let ok = reg
+            .activate(&code, &[11u8; 32], "X", 1_011, "customer")
+            .await
+            .unwrap();
+        assert_eq!(ok.role, "customer");
         let _ = std::fs::remove_file(&path);
     }
 }

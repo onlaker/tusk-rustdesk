@@ -115,6 +115,8 @@ pub fn ensure_install_key() -> Result<(sign::PublicKey, sign::SecretKey)> {
         if raw.len() == sign::SECRETKEYBYTES {
             let sk = sign::SecretKey::from_slice(&raw).ok_or_else(|| anyhow!("install key"))?;
             let pk = sign::PublicKey::from_slice(&raw[32..]).ok_or_else(|| anyhow!("install pk"))?;
+            // Re-apply ACL on upgrade so older Users:(R) grants are removed.
+            restrict_key_acl(&path);
             return Ok((pk, sk));
         }
     }
@@ -125,6 +127,9 @@ pub fn ensure_install_key() -> Result<(sign::PublicKey, sign::SecretKey)> {
     Ok((pk, sk))
 }
 
+/// SYSTEM + Administrators full; LocalService read. No Users group — a normal
+/// interactive login must not read the private install key. Re-applied on every
+/// load so upgrades tighten an older ACL that granted Users:(R).
 fn restrict_key_acl(path: &PathBuf) {
     #[cfg(windows)]
     {
@@ -139,9 +144,11 @@ fn restrict_key_acl(path: &PathBuf) {
                 "*S-1-5-32-544:(F)",
                 "/grant:r",
                 "*S-1-5-19:(R)",
-                "/grant:r",
-                "*S-1-5-32-545:(R)",
             ])
+            .status();
+        // Drop a previous Users:(R) grant if an older build left it.
+        let _ = std::process::Command::new("icacls")
+            .args([&p, "/remove:g", "*S-1-5-32-545"])
             .status();
     }
     #[cfg(not(windows))]
@@ -403,6 +410,10 @@ pub fn activate(code: &str, expect_role: &str) -> ResultType<String> {
     if code.len() != 128 || !code.chars().all(|c| c.is_ascii_hexdigit()) {
         bail!("activation code must be 128 hex characters");
     }
+    let expect_role = expect_role.trim().to_ascii_lowercase();
+    if expect_role != "customer" && expect_role != "engineer" {
+        bail!("pack role must be customer or engineer");
+    }
     let (pk, sk) = ensure_install_key()?;
     let url = lock_field("activationUrl");
     if url.is_empty() {
@@ -419,15 +430,18 @@ pub fn activate(code: &str, expect_role: &str) -> ResultType<String> {
     let probe = client.get(&health).send().context("activation health")?;
     check_pin(&probe, &fingerprint)?;
     let ts = now_secs();
+    // Server checks expected_role before redeeming; include it in the signed payload.
     let mut msg = b"tuskdesk-activate-v1".to_vec();
     msg.extend_from_slice(code.as_bytes());
     msg.extend_from_slice(&pk.0);
     msg.extend_from_slice(&ts.to_be_bytes());
+    msg.extend_from_slice(expect_role.as_bytes());
     let sig = sign::sign_detached(&msg, &sk);
     let body = serde_json::json!({
         "code": code,
         "public_key": hex::encode(pk.0),
         "rustdesk_id": Config::get_id(),
+        "expected_role": expect_role,
         "ts": ts,
         "signature": hex::encode(sig.to_bytes()),
     });
@@ -444,7 +458,7 @@ pub fn activate(code: &str, expect_role: &str) -> ResultType<String> {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_owned();
-    if !expect_role.is_empty() && role != expect_role {
+    if role != expect_role {
         bail!("activation role {role} does not match this pack ({expect_role})");
     }
     fs::create_dir_all(data_dir())?;

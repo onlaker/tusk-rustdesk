@@ -16,7 +16,8 @@
 - Реестр установок: `data/devices.sqlite`. Hub Postgres не используется.
 - `hbbr` и activation в профиле `relay`. Обычный `docker compose up` поднимает только `hbbs`, чтобы relay не создал второй ключ на пустом каталоге.
 - Стоковый клиент с IP и pubkey на этом инстансе не регистрируется. Уже активированная установка продолжает работать, если API активации недоступен.
-- Код активации выдаёт только оператор: `docker compose --profile relay exec activation tuskdesk-auth issue --role customer --label SITE`. Код одноразовый, 8 часов, в пакет не кладётся. Отзыв: `tuskdesk-auth revoke --id ID` или `--pk HEX`. Отзыв закрывает и уже открытый relay.
+- Код активации выдаёт только оператор: `docker compose --profile relay exec activation tuskdesk-auth issue --role customer --label SITE`. Код одноразовый, 8 часов, в пакет не кладётся. Роль пакета (`expected_role`) проверяется на сервере до погашения кода. Отзыв: `tuskdesk-auth revoke --id ID` или `--pk HEX`. Отзыв сигналит открытый relay остановиться и закрыть оба TCP (не только удаляет запись из LIVE); цель — в пределах ~1 с после обнаружения revoke.
+- Ключ установки `C:\ProgramData\Tuskdesk\install.sk`: ACL SYSTEM + Administrators + LocalService; группа Users не читает.
 
 ## Установка на VPS
 

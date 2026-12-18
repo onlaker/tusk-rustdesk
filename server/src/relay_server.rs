@@ -25,8 +25,12 @@ use std::{
     io::prelude::*,
     io::Error,
     net::SocketAddr,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
+use tokio::sync::Notify;
 
 type Usage = (usize, usize, usize, usize);
 
@@ -38,6 +42,9 @@ static GRANT_PK: once_cell::sync::OnceCell<sodiumoxide::crypto::sign::PublicKey>
 lazy_static::lazy_static! {
     static ref LIVE: Mutex<HashMap<String, ([u8; 32], [u8; 32])>> = Default::default();
     static ref PEERS: Mutex<HashMap<String, Box<dyn StreamTrait>>> = Default::default();
+    /// Paired relay tasks register here so revoke can stop forwarding without
+    /// deleting LIVE first (removing LIVE alone used to skip the active check).
+    static ref STOPS: Mutex<HashMap<String, Arc<Notify>>> = Default::default();
     static ref USAGE: RwLock<HashMap<String, Usage>> = Default::default();
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
@@ -345,15 +352,31 @@ async fn revoke_watch(registry: crate::tuskdesk::registry::Registry) {
         if revoked.is_empty() {
             continue;
         }
-        let live = LIVE.lock().await.clone();
-        for (uuid, (a, b)) in live {
-            let a_hex = hex::encode(a);
-            let b_hex = hex::encode(b);
-            if revoked.iter().any(|pk| pk == &a_hex || pk == &b_hex) {
-                PEERS.lock().await.remove(&uuid);
-                LIVE.lock().await.remove(&uuid);
-                log::info!("dropped relay {} after revocation", uuid);
-            }
+        tear_sessions_matching_revoked(&revoked).await;
+    }
+}
+
+/// Drop waiting peers and signal paired relay tasks to exit. Does not delete
+/// LIVE for a paired session: the forwarding task observes the stop, bails,
+/// and closes both connections itself. UUID disappearing from LIVE alone is
+/// not enough to stop traffic.
+async fn tear_sessions_matching_revoked(revoked: &[String]) {
+    let live = LIVE.lock().await.clone();
+    for (uuid, (a, b)) in live {
+        let a_hex = hex::encode(a);
+        let b_hex = hex::encode(b);
+        if !revoked.iter().any(|pk| pk == &a_hex || pk == &b_hex) {
+            continue;
+        }
+        // Waiting (unpaired) side: dropping the stream closes that connection.
+        PEERS.lock().await.remove(&uuid);
+        let stop = STOPS.lock().await.get(&uuid).cloned();
+        if let Some(stop) = stop {
+            stop.notify_waiters();
+            log::info!("signaled open relay {} to stop after revocation", uuid);
+        } else {
+            LIVE.lock().await.remove(&uuid);
+            log::info!("dropped waiting relay {} after revocation", uuid);
         }
     }
 }
@@ -498,13 +521,18 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                             stream.set_raw();
                             log::info!("Both are raw");
                         }
-                        if let Err(err) = relay(addr, &mut stream, peer, limiter, id.clone(), rf.uuid.clone()).await
+                        let stop = Arc::new(Notify::new());
+                        STOPS.lock().await.insert(rf.uuid.clone(), stop.clone());
+                        if let Err(err) =
+                            relay(addr, &mut stream, peer, limiter, id.clone(), rf.uuid.clone(), stop)
+                                .await
                         {
                             log::info!("Relay of {} closed: {}", addr, err);
                         } else {
                             log::info!("Relay of {} closed", addr);
                         }
                         USAGE.write().await.remove(&id);
+                        STOPS.lock().await.remove(&rf.uuid);
                         LIVE.lock().await.remove(&rf.uuid);
                     } else {
                         log::info!("New relay request {} from {}", rf.uuid, addr);
@@ -526,6 +554,7 @@ async fn relay(
     total_limiter: Limiter,
     id: String,
     uuid: String,
+    stop: Arc<Notify>,
 ) -> ResultType<()> {
     let ip = addr.ip().to_string();
     let mut tm = std::time::Instant::now();
@@ -545,6 +574,9 @@ async fn relay(
     let mut last_recv_time = std::time::Instant::now();
     loop {
         tokio::select! {
+            _ = stop.notified() => {
+                bail!("installation revoked");
+            },
             _ = revoke_tick.tick() => {
                 if let Some(registry) = REGISTRY.get() {
                     if let Some((a, b)) = LIVE.lock().await.get(&uuid).copied() {
@@ -724,4 +756,73 @@ impl StreamTrait for tokio_tungstenite::WebSocketStream<TcpStream> {
     }
 
     fn set_raw(&mut self) {}
+}
+
+#[cfg(test)]
+mod revoke_tear_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn paired_revoke_signals_stop_and_keeps_live_until_relay_exits() {
+        let uuid = "test-paired-uuid".to_owned();
+        let pk_a = [0x11u8; 32];
+        let pk_b = [0x22u8; 32];
+        LIVE.lock().await.insert(uuid.clone(), (pk_a, pk_b));
+        let stop = Arc::new(Notify::new());
+        STOPS.lock().await.insert(uuid.clone(), stop.clone());
+
+        let waiter = tokio::spawn(async move {
+            stop.notified().await;
+            "stopped"
+        });
+        // Let the waiter arm before we signal.
+        tokio::task::yield_now().await;
+
+        tear_sessions_matching_revoked(&[hex::encode(pk_a)]).await;
+
+        assert_eq!(waiter.await.unwrap(), "stopped");
+        assert!(
+            LIVE.lock().await.contains_key(&uuid),
+            "LIVE must stay until the relay task finishes cleanup"
+        );
+        assert!(STOPS.lock().await.contains_key(&uuid));
+
+        // Simulate relay exit cleanup.
+        STOPS.lock().await.remove(&uuid);
+        LIVE.lock().await.remove(&uuid);
+        assert!(!LIVE.lock().await.contains_key(&uuid));
+    }
+
+    #[tokio::test]
+    async fn revoke_other_side_also_signals_stop() {
+        let uuid = "test-other-side".to_owned();
+        let pk_a = [0x33u8; 32];
+        let pk_b = [0x44u8; 32];
+        LIVE.lock().await.insert(uuid.clone(), (pk_a, pk_b));
+        let stop = Arc::new(Notify::new());
+        STOPS.lock().await.insert(uuid.clone(), stop.clone());
+
+        let waiter = tokio::spawn(async move {
+            stop.notified().await;
+            "stopped"
+        });
+        tokio::task::yield_now().await;
+
+        tear_sessions_matching_revoked(&[hex::encode(pk_b)]).await;
+        assert_eq!(waiter.await.unwrap(), "stopped");
+        assert!(LIVE.lock().await.contains_key(&uuid));
+
+        STOPS.lock().await.remove(&uuid);
+        LIVE.lock().await.remove(&uuid);
+    }
+
+    #[tokio::test]
+    async fn waiting_unpaired_revoke_removes_live() {
+        let uuid = "test-waiting".to_owned();
+        let pk = [0x55u8; 32];
+        LIVE.lock().await.insert(uuid.clone(), (pk, [0u8; 32]));
+        // No STOPS entry: peer is waiting, not paired.
+        tear_sessions_matching_revoked(&[hex::encode(pk)]).await;
+        assert!(!LIVE.lock().await.contains_key(&uuid));
+    }
 }

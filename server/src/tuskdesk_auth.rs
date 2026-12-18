@@ -182,10 +182,20 @@ async fn handle_http(reg: &Registry, req: &str) -> (&'static str, String) {
         .get("rustdesk_id")
         .and_then(|v| v.as_str())
         .unwrap_or("");
+    let expected_role = parsed
+        .get("expected_role")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let ts = parsed.get("ts").and_then(|v| v.as_u64()).unwrap_or(0);
     let sig_hex = parsed.get("signature").and_then(|v| v.as_str()).unwrap_or("");
     if code.len() != 128 || !code.chars().all(|c| c.is_ascii_hexdigit()) {
         return ("400 Bad Request", "{\"error\":\"activation code format\"}".into());
+    }
+    if expected_role != "customer" && expected_role != "engineer" {
+        return (
+            "400 Bad Request",
+            "{\"error\":\"expected_role must be customer or engineer\"}".into(),
+        );
     }
     let Ok(pk) = hex::decode(pk_hex) else {
         return ("400 Bad Request", "{\"error\":\"public key\"}".into());
@@ -207,10 +217,14 @@ async fn handle_http(reg: &Registry, req: &str) -> (&'static str, String) {
     msg.extend_from_slice(code.as_bytes());
     msg.extend_from_slice(&pk);
     msg.extend_from_slice(&ts.to_be_bytes());
+    msg.extend_from_slice(expected_role.as_bytes());
     if !sign::verify_detached(&sig, &msg, &public) {
         return ("403 Forbidden", "{\"error\":\"signature mismatch\"}".into());
     }
-    match reg.activate(code, &pk, rustdesk_id, now as i64).await {
+    match reg
+        .activate(code, &pk, rustdesk_id, now as i64, expected_role)
+        .await
+    {
         Ok(device) => (
             "200 OK",
             format!(
