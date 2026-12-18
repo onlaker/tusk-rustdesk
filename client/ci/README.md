@@ -50,7 +50,7 @@ Placeholder bake (всегда в CI):
 
 | Secret | Зачем |
 | --- | --- |
-| `TUSKDESK_VENDOR_URL` | (опционально) HTTP(S) URL готового `tuskdesk-*-x86_64.exe`, если нет cache. CI качает через **`Invoke-WebRequest`** (не `gh` / не `curl`). Для **private** GitHub Release ставьте **API asset URL**: `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` — workflow добавляет `Authorization: Bearer ${{ github.token }}` и `Accept: application/octet-stream`. `browser_download_url` (`…/releases/download/…`) для private repo с `IWR` обычно **не** работает. Внешний URL без auth (SAS и т.п.) тоже ок. Пример: release tag `vendor-0.2.0` (CI vendor, не клиентский инсталлятор). Значение только через `${{ secrets.TUSKDESK_VENDOR_URL }}` — никогда inline в YAML. |
+| `TUSKDESK_VENDOR_URL` | (опционально) HTTP(S) URL готового `tuskdesk-*-x86_64.exe`, если нет cache. CI качает через **`Invoke-WebRequest`** (не `gh` / не `curl`). Для **private** GitHub Release ставьте **API asset URL**: `https://api.github.com/repos/<owner>/<repo>/releases/assets/<id>` — workflow добавляет `Authorization: Bearer ${{ github.token }}` и `Accept: application/octet-stream`. `browser_download_url` (`…/releases/download/…`) для private repo с `IWR` обычно **не** работает. Внешний URL без auth (SAS и т.п.) тоже ок. Пример: release tag `vendor-0.3.0` (CI vendor, не клиентский инсталлятор). Значение только через `${{ secrets.TUSKDESK_VENDOR_URL }}` — никогда inline в YAML. |
 
 ### Боевые packs (площадка) — только локально
 
@@ -60,7 +60,7 @@ Placeholder bake (всегда в CI):
 
 ## Vendor (Flutter) — честно
 
-Упаковка **требует** уже собранный `client/vendor/tuskdesk-0.2.0-x86_64.exe` (gitignore).
+Упаковка **требует** уже собранный `client/vendor/tuskdesk-0.3.0-x86_64.exe` (gitignore).
 
 CI ищет его так:
 

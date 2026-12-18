@@ -131,22 +131,22 @@ Replace-Once $flutterRunnerRc `
     'VALUE "ProductName", "RustDesk" "\0"' `
     'VALUE "ProductName", "Tuskdesk" "\0"' `
     'Flutter Runner.rc ProductName'
-# Pin product FileVersion/ProductVersion strings to 0.2.0 (FLUTTER_VERSION stays upstream for protocol).
+# Pin product FileVersion/ProductVersion strings to 0.3.0 (FLUTTER_VERSION stays upstream for protocol).
 $rcText = [System.IO.File]::ReadAllText($flutterRunnerRc, $utf8)
 if ($rcText -notmatch 'VALUE "FileVersion", "0\.2\.0"') {
     $rcOldFv = 'VALUE "FileVersion", VERSION_AS_STRING "\0"'
-    $rcNewFv = 'VALUE "FileVersion", "0.2.0" "\0"'
+    $rcNewFv = 'VALUE "FileVersion", "0.3.0" "\0"'
     if (-not $rcText.Contains($rcOldFv)) { throw 'Flutter Runner.rc FileVersion VERSION_AS_STRING not found' }
     $rcText = $rcText.Replace($rcOldFv, $rcNewFv)
 }
 if ($rcText -notmatch 'VALUE "ProductVersion", "0\.2\.0"') {
     $rcOldPv = 'VALUE "ProductVersion", VERSION_AS_STRING "\0"'
-    $rcNewPv = 'VALUE "ProductVersion", "0.2.0" "\0"'
+    $rcNewPv = 'VALUE "ProductVersion", "0.3.0" "\0"'
     if (-not $rcText.Contains($rcOldPv)) { throw 'Flutter Runner.rc ProductVersion VERSION_AS_STRING not found' }
     $rcText = $rcText.Replace($rcOldPv, $rcNewPv)
 }
 [System.IO.File]::WriteAllText($flutterRunnerRc, $rcText, $utf8)
-Write-Host 'Flutter Runner.rc product identity set to Tuskdesk 0.2.0'
+Write-Host 'Flutter Runner.rc product identity set to Tuskdesk 0.3.0'
 
 Replace-Once $configRs `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' `
@@ -196,7 +196,7 @@ if ($commonText.Contains($dbgOld) -and -not $commonText.Contains($dbgNew)) {
     [System.IO.File]::WriteAllText($commonRs, $commonText, $utf8)
 }
 
-# Registry DisplayVersion / Version use product version 0.2.0; protocol crate::VERSION stays 1.5.4.
+# Registry DisplayVersion / Version use product version 0.3.0; protocol crate::VERSION stays 1.5.4.
 $winText = [System.IO.File]::ReadAllText($windowsRs, $utf8)
 if ($winText -notmatch 'TUSKDESK_PRODUCT_VERSION') {
     $winText2 = $winText.Replace(
@@ -263,8 +263,8 @@ if ($buildText -notmatch 'Tuskdesk product version') {
 res.set_icon("res/icon.ico")
             // Tuskdesk product version (protocol crate::VERSION stays upstream).
             .set("ProductName", "Tuskdesk")
-            .set("ProductVersion", "0.2.0")
-            .set("FileVersion", "0.2.0.0")
+            .set("ProductVersion", "0.3.0")
+            .set("FileVersion", "0.3.0.0")
 '@
     $buildText = $buildText.Replace($needle, $inject)
     [System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
@@ -326,7 +326,7 @@ $lit = @'
 '@
 $aboutNew = @'
               SelectionArea(
-                  child: Text('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4')
+                  child: Text('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
@@ -339,8 +339,8 @@ if ($about.Contains($lit)) {
     $about = $about.Replace($lit, $aboutNew)
 } elseif ($about.Contains($lit.Replace("`n", "`r`n"))) {
     $about = $about.Replace($lit.Replace("`n", "`r`n"), $aboutNew.Replace("`n", "`r`n"))
-} elseif ($about.Contains('Tuskdesk 0.2.0 - на базе RustDesk 1.5.4') -or
-           $about.Contains('Tuskdesk 0.2.0 · на базе RustDesk 1.5.4')) {
+} elseif ($about.Contains('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4') -or
+           $about.Contains('Tuskdesk 0.3.0 · на базе RustDesk 1.5.4')) {
     Write-Host 'About dual-version already present'
 } else {
     throw 'About Version block not found for dual-version patch'
@@ -353,5 +353,540 @@ $about = $about.Replace(
 $about = $about.Replace('Color(0xFF2c8cff)', 'Color(0xFF033988)')
 $about = $about.Replace('Color(0xFF2C8CFF)', 'Color(0xFF033988)')
 [System.IO.File]::WriteAllText($aboutDart, $about, $utf8)
+
+# --- Tuskdesk 0.3.0 admission protocol ---
+$authSrc = Join-Path $OverlayRoot 'src\tuskdesk_auth.rs'
+if (-not (Test-Path -LiteralPath $authSrc)) { throw "Missing $authSrc" }
+Copy-Item -LiteralPath $authSrc -Destination (Join-Path $root 'src\tuskdesk_auth.rs') -Force
+$libAuth = @"
+
+#[allow(dead_code)]
+mod tuskdesk_auth;
+"@
+Ensure-InsertAfter $libRs "mod tuskdesk_lock;" $libAuth 'mod tuskdesk_auth' 'lib.rs auth mod'
+
+$udpRs = Join-Path $root 'libs\hbb_common\src\udp.rs'
+$udpText = [System.IO.File]::ReadAllText($udpRs, $utf8)
+if ($udpText -notmatch 'pub async fn send_bytes') {
+    $udpNeedle = '    /// Sends a serialized message through the selected UDP transport.'
+    if (-not $udpText.Contains($udpNeedle)) {
+        $udpNeedle = '    pub async fn send('
+    }
+    $udpInsert = @'
+    pub async fn send_bytes(&mut self, data: Bytes, addr: SocketAddr) -> ResultType<()> {
+        match self {
+            Self::Direct(f) => {
+                f.get_ref().send_to(&data, addr).await?;
+            }
+            Self::ProxySocks(f) => {
+                f.send((data, addr.into_target_addr()?.to_owned())).await?;
+            }
+        }
+        Ok(())
+    }
+
+'@
+    $idx = $udpText.IndexOf($udpNeedle)
+    if ($idx -lt 0) { throw 'udp.rs send marker not found' }
+    $udpText = $udpText.Insert($idx, $udpInsert)
+    [System.IO.File]::WriteAllText($udpRs, $udpText, $utf8)
+}
+
+$coreRs = Join-Path $root 'src\core_main.rs'
+Ensure-InsertAfter $coreRs @'
+        } else if args[0] == "--build-date" {
+            println!("{}", crate::BUILD_DATE);
+            return None;
+        }
+'@ @'
+
+        else if args[0] == "--tuskdesk-activate" {
+            crate::tuskdesk_lock::load_tuskdesk_lock();
+            match crate::tuskdesk_auth::cli_activate(&args) {
+                Ok(()) => {}
+                Err(err) => {
+                    eprintln!("{err}");
+                    std::process::exit(1);
+                }
+            }
+            return None;
+        }
+'@ 'tuskdesk-activate' 'core_main activate'
+
+$med = Join-Path $root 'src\rendezvous_mediator.rs'
+Replace-Once $med @'
+        let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
+'@ @'
+        let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
+        crate::tuskdesk_auth::udp_handshake(&mut socket, match &addr {
+            hbb_common::TargetAddr::Ip(a) => *a,
+            _ => bail!("Tuskdesk UDP admission needs an IP rendezvous address"),
+        }).await?;
+'@ 'udp handshake'
+Replace-Once $med @'
+                            if let Ok(msg) = Message::parse_from_bytes(&bytes) {
+                                rz.handle_resp(msg.union, Sink::Framed(&mut socket, &addr), &server, &mut update_latency).await?;
+'@ @'
+                            let inner = crate::tuskdesk_auth::unwrap_server_frame(&bytes)?;
+                            if let Ok(msg) = Message::parse_from_bytes(&inner) {
+                                rz.handle_resp(msg.union, Sink::Framed(&mut socket, &addr), &server, &mut update_latency).await?;
+'@ 'udp unwrap'
+Replace-Once $med @'
+        let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
+        let key = crate::get_key(true).await;
+        crate::secure_tcp(&mut conn, &key).await?;
+'@ @'
+        let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut conn).await?;
+        crate::tuskdesk_auth::set_mediator_nonce(td_nonce);
+'@ 'tcp handshake mediator'
+Replace-Once $med @'
+                    let msg = Message::parse_from_bytes(&bytes)?;
+                    rz.handle_resp(msg.union, Sink::Stream(&mut conn), &server, &mut update_latency).await?
+'@ @'
+                    let inner = crate::tuskdesk_auth::unwrap_server_frame(&bytes)?;
+                    let msg = Message::parse_from_bytes(&inner)?;
+                    rz.handle_resp(msg.union, Sink::Stream(&mut conn), &server, &mut update_latency).await?
+'@ 'tcp unwrap mediator'
+Replace-Once $med @'
+            Sink::Framed(socket, addr) => socket.send(msg, addr.to_owned()).await,
+            Sink::Stream(stream) => stream.send(msg).await,
+'@ @'
+            Sink::Framed(socket, addr) => {
+                let ip = match addr.to_owned().to_owned() {
+                    hbb_common::TargetAddr::Ip(a) => a,
+                    _ => bail!("Tuskdesk UDP send needs IP"),
+                };
+                let inner = msg.write_to_bytes()?;
+                let framed = crate::tuskdesk_auth::wrap_udp(&ip, &inner)?;
+                socket.send_bytes(framed.into(), ip).await
+            }
+            Sink::Stream(stream) => {
+                let inner = msg.write_to_bytes()?;
+                let nonce = crate::tuskdesk_auth::mediator_nonce()?;
+                let framed = crate::tuskdesk_auth::wrap_tcp(&nonce, &inner)?;
+                stream.send_bytes(framed.into()).await
+            }
+'@ 'sink wrap'
+Replace-Once $med @'
+        let data = msg_out.write_to_bytes()?;
+        socket.send_to(&data, addr).await?;
+'@ @'
+        crate::tuskdesk_auth::udp_handshake_raw(socket.as_ref(), addr).await?;
+        let data = crate::tuskdesk_auth::wrap_udp(&addr, &msg_out.write_to_bytes()?)?;
+        socket.send_to(&data, addr).await?;
+'@ 'udp punch wrap'
+Replace-Once $med @'
+        socket.send(&msg_out).await?;
+        crate::create_relay_connection(
+'@ @'
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+        crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+        crate::create_relay_connection(
+'@ 'relay response to hbbs'
+Replace-Once $med @'
+        let bytes = msg_out.write_to_bytes()?;
+        socket.send_raw(bytes).await?;
+        crate::accept_connection(server.clone(), socket, peer_addr, true, meta, slot).await;
+'@ @'
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+        let framed = crate::tuskdesk_auth::wrap_tcp(&td_nonce, &msg_out.write_to_bytes()?)?;
+        socket.send_raw(framed).await?;
+        crate::accept_connection(server.clone(), socket, peer_addr, true, meta, slot).await;
+'@ 'local addr wrap'
+Replace-Once $med @'
+            crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
+            socket.send(&msg_out).await?;
+            return Ok(());
+'@ @'
+            let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+            crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+            return Ok(());
+'@ 'webrtc punch reply wrap'
+Replace-Once $med @'
+        let bytes = msg_out.write_to_bytes()?;
+        socket.send_raw(bytes).await?;
+        let local_addr = socket.local_addr();
+'@ @'
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+        let bytes = crate::tuskdesk_auth::wrap_tcp(&td_nonce, &msg_out.write_to_bytes()?)?;
+        socket.send_raw(bytes).await?;
+        let local_addr = socket.local_addr();
+'@ 'tcp punch sent wrap'
+
+$clientRs = Join-Path $root 'src\client.rs'
+Replace-Once $clientRs @'
+            socket.send(&msg_out).await?;
+            // below timeout should not bigger than hbbs's connection timeout.
+'@ @'
+            crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+            // below timeout should not bigger than hbbs's connection timeout.
+'@ 'punch request wrap'
+Replace-Once $clientRs @'
+            socket.send(&msg_out).await?;
+
+            if let Some(msg_in) =
+                crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT)).await
+'@ @'
+            let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+            crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+
+            if let Some(msg_in) =
+                crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT)).await
+'@ 'relay request to hbbs wrap'
+Replace-Once $clientRs @'
+            uuid,
+            conn_type: conn_type.into(),
+            ..Default::default()
+        });
+        conn.send(&msg_out).await?;
+        Ok(conn)
+'@ @'
+            uuid: uuid.clone(),
+            conn_type: conn_type.into(),
+            ..Default::default()
+        });
+        let inner = msg_out.write_to_bytes()?;
+        let framed = crate::tuskdesk_auth::encode_relay_frame(&uuid, &inner)?;
+        conn.send_bytes(framed.into()).await?;
+        Ok(conn)
+'@ 'hbbr grant frame'
+Replace-Once $clientRs @'
+                    Ok(Some(Ok(bytes))) => {
+                        if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
+'@ @'
+                    Ok(Some(Ok(bytes))) => {
+                        let bytes = if bytes.len() >= 4 && &bytes[..4] == b"TD03" {
+                            match crate::tuskdesk_auth::unwrap_server_frame(&bytes) {
+                                Ok(inner) => hbb_common::bytes::BytesMut::from(&inner[..]),
+                                Err(err) => {
+                                    log::warn!("Tuskdesk ICE frame rejected: {err}");
+                                    break;
+                                }
+                            }
+                        } else {
+                            bytes
+                        };
+                        if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
+'@ 'unwrap ice candidates'
+
+$commonAuth = Join-Path $root 'src\common.rs'
+Replace-Once $commonAuth @'
+        if let Some(Ok(bytes)) = conn.next_timeout(timeout).await {
+            if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
+'@ @'
+        if let Some(Ok(bytes)) = conn.next_timeout(timeout).await {
+            let bytes = if bytes.len() >= 4 && &bytes[..4] == b"TD03" {
+                match crate::tuskdesk_auth::unwrap_server_frame(&bytes) {
+                    Ok(inner) => hbb_common::bytes::BytesMut::from(&inner[..]),
+                    Err(_) => return None,
+                }
+            } else {
+                bytes
+            };
+            if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
+'@ 'unwrap rendezvous replies'
+Replace-Once $commonAuth @'
+        socket.send(&msg_out).await?;
+        if let Some(msg_in) = get_next_nonkeyexchange_msg(&mut socket, None).await {
+'@ @'
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+        crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+        if let Some(msg_in) = get_next_nonkeyexchange_msg(&mut socket, None).await {
+'@ 'nat test wrap'
+
+Replace-Once $clientRs @'
+        let mut my_addr = socket.local_addr();
+'@ @'
+        let mut my_addr = socket.local_addr();
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
+'@ 'punch admission'
+Replace-Once $clientRs @'
+            match secure_tcp_required(&mut socket, &key).await {
+                Ok(()) => exchanged = true,
+                Err(err) => {
+                    log::warn!(
+                        "WebRTC signalling to {} cannot be encrypted, punching without WebRTC: {}",
+                        rendezvous_server,
+                        err
+                    );
+                    webrtc_offerer = None;
+                    socket = connect_tcp(&*rendezvous_server, CONNECT_TIMEOUT).await?;
+                    my_addr = socket.local_addr();
+                }
+            }
+        }
+        if !exchanged && legacy_secure {
+            secure_tcp(&mut socket, &key)
+                .await
+                .map_err(|e| anyhow!("Failed to secure tcp: {}", e))?;
+        }
+'@ @'
+            // Protected hbbs never sends the stock key exchange. Admission above already
+            // checked the server key, so the offer stays on this socket.
+            exchanged = true;
+        }
+        let _ = legacy_secure;
+'@ 'punch skips stock key exchange'
+Replace-Once $clientRs @'
+    fn spawn_webrtc_ice_bridge(
+        mut socket: Stream,
+        mut local_ice_rx: Option<UnboundedReceiver<String>>,
+        webrtc: WebRTCStream,
+        peer: String,
+        session_key: String,
+'@ @'
+    fn spawn_webrtc_ice_bridge(
+        mut socket: Stream,
+        td_nonce: [u8; 32],
+        mut local_ice_rx: Option<UnboundedReceiver<String>>,
+        webrtc: WebRTCStream,
+        peer: String,
+        session_key: String,
+'@ 'ice bridge nonce'
+Replace-Once $clientRs @'
+                                match timeout(3000, socket.send(&msg)).await {
+'@ @'
+                                let framed = crate::tuskdesk_auth::wrap_tcp(&td_nonce, &msg.write_to_bytes().unwrap_or_default()).unwrap_or_default();
+                                match timeout(3000, socket.send_bytes(framed.into())).await {
+'@ 'ice candidate wrap'
+Replace-Once $clientRs @'
+                        match timeout(3000, socket.send(&msg)).await {
+'@ @'
+                        let framed = crate::tuskdesk_auth::wrap_tcp(&td_nonce, &msg.write_to_bytes().unwrap_or_default()).unwrap_or_default();
+                        match timeout(3000, socket.send_bytes(framed.into())).await {
+'@ 'ice candidate resend wrap'
+Replace-Once $clientRs @'
+                                    webrtc_bridge_stop = Some(Self::spawn_webrtc_ice_bridge(
+                                        socket,
+                                        local_ice_rx,
+                                        webrtc.clone(),
+                                        peer.clone(),
+                                        session_key,
+                                    ));
+'@ @'
+                                    webrtc_bridge_stop = Some(Self::spawn_webrtc_ice_bridge(
+                                        socket,
+                                        td_nonce,
+                                        local_ice_rx,
+                                        webrtc.clone(),
+                                        peer.clone(),
+                                        session_key,
+                                    ));
+'@ 'relay ice bridge nonce'
+Replace-Once $clientRs @'
+                    webrtc_bridge_stop = Some(Self::spawn_webrtc_ice_bridge(
+                        socket,
+                        local_ice_rx,
+                        webrtc.clone(),
+                        peer.clone(),
+                        session_key,
+                    ));
+'@ @'
+                    webrtc_bridge_stop = Some(Self::spawn_webrtc_ice_bridge(
+                        socket,
+                        td_nonce,
+                        local_ice_rx,
+                        webrtc.clone(),
+                        peer.clone(),
+                        session_key,
+                    ));
+'@ 'punch ice bridge nonce'
+Replace-Once $clientRs @'
+            if !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) {
+                secure_tcp(&mut socket, key).await?;
+            }
+'@ @'
+            // Protected hbbs admits this socket in the Tuskdesk handshake below.
+'@ 'relay request skips stock key exchange'
+Replace-Once $clientRs @'
+    crate::secure_tcp(&mut conn, &key).await?;
+    let mut msg_out = RendezvousMessage::new();
+    msg_out.set_hc(HealthCheck {
+'@ @'
+    let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut conn).await?;
+    let mut msg_out = RendezvousMessage::new();
+    msg_out.set_hc(HealthCheck {
+'@ 'health check admission'
+Replace-Once $clientRs @'
+    conn.send(&msg_out).await?;
+    loop {
+        tokio::select! {
+            res = rx.recv() => {
+                if res.is_none() {
+                    log::debug!("HC connection is closed as controlling connection exits");
+'@ @'
+    crate::tuskdesk_auth::send_tcp_msg(&mut conn, &td_nonce, &msg_out).await?;
+    loop {
+        tokio::select! {
+            res = rx.recv() => {
+                if res.is_none() {
+                    log::debug!("HC connection is closed as controlling connection exits");
+'@ 'health check wrap'
+Replace-Once $clientRs @'
+                let bytes = res.ok_or_else(|| anyhow!("Rendezvous connection is reset by the peer"))??;
+                if bytes.is_empty() {
+                    conn.send_bytes(bytes::Bytes::new()).await?;
+                    continue; // heartbeat
+                }
+                let msg = RendezvousMessage::parse_from_bytes(&bytes)?;
+'@ @'
+                let bytes = res.ok_or_else(|| anyhow!("Rendezvous connection is reset by the peer"))??;
+                if bytes.is_empty() {
+                    conn.send_bytes(bytes::Bytes::new()).await?;
+                    continue; // heartbeat
+                }
+                let bytes = crate::tuskdesk_auth::unwrap_server_frame(&bytes)?;
+                let msg = RendezvousMessage::parse_from_bytes(&bytes)?;
+'@ 'health check unwrap'
+Replace-Once $clientRs @'
+        if let Err(e) = socket.send(&msg_out).await {
+            log::debug!("Failed to send peers online states query, {e}");
+'@ @'
+        let td_nonce = match crate::tuskdesk_auth::tcp_handshake(&mut socket).await {
+            Ok(nonce) => nonce,
+            Err(e) => {
+                log::debug!("Failed to admit peers online stream, {e}");
+                return Ok((vec![], ids.clone()));
+            }
+        };
+        if let Err(e) = crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await {
+            log::debug!("Failed to send peers online states query, {e}");
+'@ 'online query wrap'
+Replace-Once $clientRs @'
+    let data = msg_out.write_to_bytes()?;
+    for _ in 0..2 {
+        if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+'@ @'
+    if let Err(e) = crate::tuskdesk_auth::udp_handshake_raw(udp_socket.as_ref(), server_addr).await {
+        log::warn!("UDP NAT test admission failed: {}", e);
+        return Ok(());
+    }
+    let data = crate::tuskdesk_auth::wrap_udp(&server_addr, &msg_out.write_to_bytes()?)?;
+    for _ in 0..2 {
+        if let Err(e) = udp_socket.send_to(&data, server_addr).await {
+'@ 'udp nat admission'
+Replace-Once $clientRs @'
+                        match RendezvousMessage::parse_from_bytes(&buf[0..n]) {
+'@ @'
+                        let inner = match crate::tuskdesk_auth::unwrap_server_frame(&buf[0..n]) {
+                            Ok(inner) => inner,
+                            Err(e) => {
+                                log::warn!("UDP NAT test frame rejected: {}", e);
+                                continue;
+                            }
+                        };
+                        match RendezvousMessage::parse_from_bytes(&inner) {
+'@ 'udp nat unwrap'
+
+$uiRs = Join-Path $root 'src\ui_interface.rs'
+Replace-Once $uiRs @'
+        let mut ok = false;
+        if socket.send(&msg_out).await.is_ok() {
+'@ @'
+        let mut ok = false;
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await.ok();
+        let sent = if let Some(nonce) = td_nonce.as_ref() {
+            crate::tuskdesk_auth::send_tcp_msg(&mut socket, nonce, &msg_out).await.is_ok()
+        } else {
+            false
+        };
+        if sent {
+'@ 'id check wrap'
+
+$serverRs = Join-Path $root 'src\server.rs'
+Replace-Once $serverRs @'
+        uuid,
+        ..Default::default()
+    });
+    stream.send(&msg_out).await?;
+    create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
+'@ @'
+        uuid: uuid.clone(),
+        ..Default::default()
+    });
+    let inner = msg_out.write_to_bytes()?;
+    let framed = crate::tuskdesk_auth::encode_relay_frame(&uuid, &inner)?;
+    stream.send_bytes(framed.into()).await?;
+    create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
+'@ 'controlled relay grant'
+
+Replace-Once $med @'
+        if !webrtc_sdp_answer.is_empty() {
+            let key = crate::get_key(true).await;
+            if let Err(err) = crate::secure_tcp_required(&mut socket, &key).await {
+                log::warn!("relaying without the WebRTC answer, it cannot be encrypted: {err}");
+                webrtc_sdp_answer = String::new();
+                socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            }
+        }
+'@ @'
+        // Protected hbbs admits the relay response on the Tuskdesk handshake below.
+'@ 'relay response skips stock key exchange'
+Replace-Once $med @'
+                let mut conn = None;
+                let key = crate::get_key(true).await;
+                while let Some(candidate) = local_ice_rx.recv().await {
+'@ @'
+                let mut conn = None;
+                let mut ice_nonce = None;
+                let key = crate::get_key(true).await;
+                while let Some(candidate) = local_ice_rx.recv().await {
+'@ 'ice nonce slot'
+Replace-Once $med @'
+                                    if let Err(err) = crate::secure_tcp_required(&mut s, &key).await
+                                    {
+                                        log::warn!(
+                                            "failed to secure the WebRTC ICE candidate connection: {}",
+                                            err
+                                        );
+                                        break;
+                                    }
+                                    conn = Some(s);
+'@ @'
+                                    match crate::tuskdesk_auth::tcp_handshake(&mut s).await {
+                                        Ok(nonce) => {
+                                            ice_nonce = Some(nonce);
+                                            conn = Some(s);
+                                        }
+                                        Err(err) => {
+                                            log::warn!("failed to admit the WebRTC ICE candidate connection: {}", err);
+                                            break;
+                                        }
+                                    }
+'@ 'ice candidate admission'
+Replace-Once $med @'
+                            match s.send(&msg).await {
+'@ @'
+                            let sent = match ice_nonce {
+                                Some(nonce) => match crate::tuskdesk_auth::wrap_tcp(&nonce, &msg.write_to_bytes().unwrap_or_default()) {
+                                    Ok(framed) => s.send_bytes(framed.into()).await,
+                                    Err(err) => Err(err),
+                                },
+                                None => Err(anyhow::anyhow!("ICE candidate connection is not admitted")),
+                            };
+                            match sent {
+'@ 'ice candidate wrap'
+
+Replace-Once $commonAuth @'
+        let key = crate::get_key(true).await;
+        secure_tcp_silent(&mut conn, &key).await?;
+'@ @'
+        let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut conn).await?;
+'@ 'proxy admission'
+Replace-Once $commonAuth @'
+        conn.send(&msg_out).await?;
+
+        match conn.next().await {
+            Some(Ok(bytes)) => {
+                let msg_in = RendezvousMessage::parse_from_bytes(&bytes)?;
+'@ @'
+        crate::tuskdesk_auth::send_tcp_msg(&mut conn, &td_nonce, &msg_out).await?;
+
+        match conn.next().await {
+            Some(Ok(bytes)) => {
+                let bytes = crate::tuskdesk_auth::unwrap_server_frame(&bytes)?;
+                let msg_in = RendezvousMessage::parse_from_bytes(&bytes)?;
+'@ 'proxy wrap'
 
 Write-Host ("Tuskdesk overlay applied to {0} (upstream {1}, product {2})" -f $root, $pin.upstream_tag, $pin.product_version)

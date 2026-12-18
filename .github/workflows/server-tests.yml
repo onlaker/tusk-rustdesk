@@ -1,0 +1,32 @@
+name: Server tests
+
+on:
+  push:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-tests.yml'
+  pull_request:
+    paths:
+      - 'server/**'
+      - '.github/workflows/server-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install libsodium
+        run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
+      - name: Prepare sqlx fixture
+        run: python3 -c "import sqlite3, pathlib; db = sqlite3.connect('db_v2.sqlite3'); db.executescript(pathlib.Path('schema.sql').read_text()); db.close()"
+      - name: Test protected server
+        env:
+          DATABASE_URL: sqlite://db_v2.sqlite3
+        run: cargo test --lib --bin tuskdesk-auth --bin hbbs --bin hbbr

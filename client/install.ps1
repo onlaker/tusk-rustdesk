@@ -7,7 +7,7 @@ $ServerIp = '__SERVER_IP__'
 $PublicKey = '__PUBLIC_KEY__'
 $EngineerId = '__ENGINEER_ID__'
 $ProductName = 'Tuskdesk'
-$ProductVersion = [version]'0.2.0'
+$ProductVersion = [version]'0.3.0'
 $UpstreamVersion = [version]'1.5.4'
 $ServiceName = 'Tuskdesk'
 $DataDir = 'C:\ProgramData\Tuskdesk'
@@ -77,7 +77,10 @@ function Get-UiStrings([string]$Lang) {
             StageOptions = 'Server and allow list'
             StageOptionsEngineer = 'Server'
             StagePassword = 'Password'
+            StageActivation = 'Activation'
             StageDone = 'Done'
+            ActivationMissing = 'Enter the one-time activation code from Tusk Support. The code is not stored in this installer.'
+            ActivationFailed = 'Activation failed. The installation is on disk, but this computer is not admitted to the server yet.'
             ResultEngineerAlready = "Tuskdesk {0} is already installed - this is the current version.`r`n`r`nServer lock was updated. No site ID/password card and no allow list."
             ResultEngineerFresh = "Tuskdesk {0} is ready for the engineer.`r`n`r`nRendezvous is locked to the Tusk Support server. No site ID/password card and no allow list."
             SetupMissing = 'Tuskdesk setup EXE is missing next to the script.'
@@ -131,7 +134,10 @@ function Get-UiStrings([string]$Lang) {
         StageOptions = 'Сервер и белый список'
         StageOptionsEngineer = 'Сервер'
         StagePassword = 'Пароль'
+        StageActivation = 'Активация'
         StageDone = 'Готово'
+        ActivationMissing = 'Введите одноразовый код активации от ТАСК. Код не хранится в установщике.'
+        ActivationFailed = 'Активация не прошла. Программа установлена, но этот компьютер ещё не допущен к серверу.'
         ResultEngineerAlready = "Tuskdesk {0} уже установлен - это актуальная версия.`r`n`r`nLock сервера обновлён. Без карточки ID/пароля площадки и без белого списка."
         ResultEngineerFresh = "Tuskdesk {0} готов для инженера.`r`n`r`nRendezvous зафиксирован на сервер ТАСК. Без карточки ID/пароля площадки и без белого списка."
         SetupMissing = 'Рядом со скриптом нет установщика Tuskdesk.'
@@ -230,8 +236,8 @@ function Publish-DesktopCard([string]$Text) {
 }
 
 function Get-UiStageTotal {
-    if ($script:IsEngineer) { return 5 }
-    return 6
+    if ($script:IsEngineer) { return 6 }
+    return 7
 }
 
 function Write-UiStage([int]$Index, [string]$Id, [string]$Label) {
@@ -1103,6 +1109,50 @@ function Assert-Options {
     }
 }
 
+function Read-ActivationCode {
+    $path = 'C:\Users\Public\Tuskdesk\ui\activation.code'
+    if (-not (Test-Path -LiteralPath $path)) { return '' }
+    $code = ([System.IO.File]::ReadAllText($path)).Trim().ToLowerInvariant()
+    Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    return $code
+}
+
+function Protect-InstallKeyAcl {
+    # SYSTEM + Administrators full; LocalService read. No Users group.
+    # Re-applied on upgrade so older builds that granted Users:(R) are tightened.
+    $path = Join-Path $DataDir 'install.sk'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    & icacls.exe $path /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-19:(R)' | Out-Null
+    & icacls.exe $path /remove:g '*S-1-5-32-545' 2>$null | Out-Null
+    Write-Log 'install-key-acl'
+}
+
+function Invoke-TuskdeskActivation {
+    $marker = Join-Path $DataDir 'activation.json'
+    $code = Read-ActivationCode
+    if ((Test-Path -LiteralPath $marker) -and -not $code) {
+        Write-Log 'activation-already'
+        Protect-InstallKeyAcl
+        return
+    }
+    if ($code -notmatch '^[0-9a-f]{128}$') {
+        throw $script:S.ActivationMissing
+    }
+    $exe = $script:ProductExe
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe)) {
+        $exe = Resolve-TuskdeskExe
+    }
+    if (-not $exe) { throw $script:S.ProductNotFound }
+    $role = if ($script:IsEngineer) { 'engineer' } else { 'customer' }
+    & $exe --tuskdesk-activate $code --role $role
+    $code = $null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
+        throw $script:S.ActivationFailed
+    }
+    Protect-InstallKeyAcl
+    Write-Log 'activation-ok'
+}
+
 function Invoke-Install {
     Initialize-DataDir
     Unblock-File -LiteralPath $PSCommandPath -ErrorAction SilentlyContinue
@@ -1182,7 +1232,10 @@ function Invoke-Install {
     Ensure-Service
     [void](Wait-HostServer)
 
-    Write-UiStage 4 'options' $script:S.StageOptions
+    Write-UiStage 4 'activation' $script:S.StageActivation
+    Invoke-TuskdeskActivation
+
+    Write-UiStage 5 'options' $script:S.StageOptions
     Set-Status $script:S.WritingOptions
     Set-SupportOptions
     Write-HostSupportOptions
@@ -1206,7 +1259,7 @@ function Invoke-Install {
             $text = ($script:S.ResultEngineerFresh -f $ProductVersion)
         }
         Write-UiResult '' '' 'engineer'
-        Write-UiStage 5 'done' $script:S.StageDone
+        Write-UiStage 6 'done' $script:S.StageDone
         Start-TuskdeskClientUi
         Write-Log 'ok-engineer'
         return $text.Trim()
@@ -1220,7 +1273,7 @@ function Invoke-Install {
     }
     Write-Record 'rustdesk-id.txt' $id
 
-    Write-UiStage 5 'password' $script:S.StagePassword
+    Write-UiStage 6 'password' $script:S.StagePassword
     Set-Status $script:S.WritingPassword
     $password = Get-SavedPassword
     Publish-PasswordToService $password
@@ -1248,7 +1301,7 @@ function Invoke-Install {
     }
     Publish-DesktopCard $text
     Write-UiResult $id $password 'customer'
-    Write-UiStage 6 'done' $script:S.StageDone
+    Write-UiStage 7 'done' $script:S.StageDone
     Start-TuskdeskClientUi
     $afterId = Get-RustDeskId
     if ($afterId -and $afterId -ne $id) { throw $script:S.IdentityMismatch }
@@ -1333,9 +1386,9 @@ function Show-Installer {
     $script:StageFont = New-Object System.Drawing.Font 'Segoe UI', 11
     $script:StageFontBold = [System.Drawing.Font]::new([System.Drawing.FontFamily]::new('Segoe UI'), [single]11, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Point)
     if ($script:IsEngineer) {
-        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StageDone)
+        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageActivation, $script:S.StageOptions, $script:S.StageDone)
     } else {
-        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageOptions, $script:S.StagePassword, $script:S.StageDone)
+        $names = @($script:S.StageRights, $script:S.StageInstall, $script:S.StageService, $script:S.StageActivation, $script:S.StageOptions, $script:S.StagePassword, $script:S.StageDone)
     }
     $script:StageLabels = @()
     $script:StageMarks = @()
@@ -1451,18 +1504,18 @@ function Invoke-SelfTest {
         }
     }
     $script:SelfTestFailed = $false
-    Assert-equal 'parse-build' (Convert-ProductVersion '0.2.0+1') ([version]'0.2.0')
+    Assert-equal 'parse-build' (Convert-ProductVersion '0.3.0+1') ([version]'0.3.0')
     Assert-equal 'parse-plain' (Convert-ProductVersion '0.1.0') ([version]'0.1.0')
     Assert-equal 'parse-upstream' (Convert-ProductVersion '1.5.4+72') ([version]'1.5.4')
     Assert-equal 'parse-garbage' (Convert-ProductVersion 'nope') $null
     Assert-equal 'ver-unreadable' (Get-TuskdeskVersionDecision $null) 'unreadable'
     Assert-equal 'ver-older' (Get-TuskdeskVersionDecision ([version]'0.1.0')) 'upgrade'
-    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.2.0')) 'same'
-    Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'newer'
+    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'same'
+    Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.4.0')) 'newer'
     Assert-equal 'product-const' $ProductName 'Tuskdesk'
-    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.2.0') $null) ([version]'0.2.0')
-    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.2.0') ([version]'0.2.0')) ([version]'0.2.0')
-    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.2.0')) ([version]'0.2.0')
+    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') $null) ([version]'0.3.0')
+    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') ([version]'0.3.0')) ([version]'0.3.0')
+    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.3.0')) ([version]'0.3.0')
     Assert-equal 'ver-select-misbrand-noreg' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') $null) $null
     Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
     Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'

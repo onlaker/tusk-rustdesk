@@ -316,8 +316,18 @@ fn get_client_role() -> String {
 }
 
 #[tauri::command]
-async fn begin_install() -> Result<BeginPayload, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn begin_install(code: String) -> Result<BeginPayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let code = code.trim().to_ascii_lowercase();
+        if !code.is_empty() {
+            if code.len() != 128 || !code.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("activation code must be 128 hex characters".to_string());
+            }
+            let dir = support_dir();
+            std::fs::create_dir_all(&dir).map_err(|_| "activation code path".to_string())?;
+            std::fs::write(dir.join("activation.code"), code.as_bytes())
+                .map_err(|_| "activation code write".to_string())?;
+        }
         let result_mtime_ms = mtime_ms(&support_dir().join("result.json"));
         let progress = support_dir().join("progress.json");
         if progress.exists() {

@@ -1,6 +1,6 @@
 # Tuskdesk brand assets
 
-Navy/blue product identity for Tuskdesk 0.2.0 (UI product). App mark is a soft-industrial **tusk + remote-desk** glyph — not the company wordmark and not the old letter-T mini mark.
+Navy/blue product identity for Tuskdesk 0.3.0 (UI product). App mark is a soft-industrial **tusk + remote-desk** glyph — not the company wordmark and not the old letter-T mini mark.
 
 | File | Use |
 | --- | --- |

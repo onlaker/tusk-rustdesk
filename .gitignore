@@ -1,5 +1,11 @@
 data/**
 !data/.gitkeep
+server/target/
+server/devices.sqlite
+server/devices.sqlite-*
+server/grant_ed25519
+server/grant_ed25519.pub
+server/tls/
 client/vendor/
 client/dist/
 client/tusk-support.client.json

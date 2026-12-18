@@ -9,7 +9,9 @@ Builds one offline Windows EXE. Bakes `ServerIp`, `PublicKey`, optional `Enginee
 | Customer (default) | omit or `-Role customer` | required (one ID or `id1,id2`) | yes | yes | yes |
 | Engineer | `-Role engineer` | not required (ignored if passed) | no | no | no |
 
-Both roles still bake `tuskdesk-lock.json` (server + key) for locked rendezvous.
+Both roles still bake `tuskdesk-lock.json` (server, key, activation URL, optional certificate fingerprint) for locked rendezvous. The activation code is entered at install time and is not packed.
+
+Optional pack flags: `-ActivationUrl` (default `https://SERVER:8443`) and `-ActivationFingerprint` (SHA-256 hex of the activation certificate; required for the self-signed fallback, empty when the certificate is from a public CA).
 
 ## Output names
 

@@ -1,4 +1,4 @@
-﻿# Builds one Windows file a site or engineer can double-click (Tuskdesk 0.2.0 overlay client).
+﻿# Builds one Windows file a site or engineer can double-click (Tuskdesk 0.3.0 overlay client).
 # Packages: branded Tuskdesk setup EXE + lock file + install.ps1 into the offline
 # IExpress/Tauri wrapper. Also writes the AGPL source archive next to the EXE.
 #
@@ -18,6 +18,8 @@ param(
     [string]$EngineerId,
     [string]$Language = '',
     [string]$Role = '',
+    [string]$ActivationUrl = '',
+    [string]$ActivationFingerprint = '',
     [switch]$SkipAgplArchive
 )
 
@@ -191,7 +193,18 @@ if ($install -notlike "*`$ProductName = 'Tuskdesk'*") {
     throw 'В установщике нет ProductName Tuskdesk.'
 }
 
-$lockObj = @{ server = $ServerIp; key = $PublicKey }
+if (-not $ActivationUrl) { $ActivationUrl = ('https://{0}:8443' -f $ServerIp) }
+$ActivationUrl = $ActivationUrl.Trim().TrimEnd('/')
+$ActivationFingerprint = ([string]$ActivationFingerprint).Trim().ToLowerInvariant()
+if ($ActivationFingerprint -and $ActivationFingerprint -notmatch '^[0-9a-f]{64}$') {
+    throw '-ActivationFingerprint must be the SHA-256 hex of the activation certificate, or empty for a public CA certificate.'
+}
+$lockObj = @{
+    server = $ServerIp
+    key = $PublicKey
+    activationUrl = $ActivationUrl
+    activationFingerprint = $ActivationFingerprint
+}
 $lockJson = ($lockObj | ConvertTo-Json -Compress)
 
 $stage = 'C:\TuskdeskBuild\worker'
@@ -368,7 +381,7 @@ New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $out = Join-Path $dist $packedName
 Copy-Item -LiteralPath $packed -Destination $out -Force
 if (-not $IsEngineer -and $Language -eq 'ru') {
-    # Keep legacy filename for existing runbooks during the 0.2.0 cutover.
+    # Keep legacy filename for existing runbooks during the 0.3.0 cutover.
     Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
 }
 Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force

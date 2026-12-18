@@ -20,6 +20,8 @@ export type UiCopy = {
   cardBody: string;
   adminNote: string;
   installButton: string;
+  activationLabel: string;
+  activationPlaceholder: string;
   waitingRights: string;
   installGeneric: string;
   waitingBarAria: string;
@@ -49,9 +51,10 @@ const RU_CUSTOMER: UiCopy = {
     { n: 1, title: "Права администратора" },
     { n: 2, title: "Установка Tuskdesk" },
     { n: 3, title: "Служба" },
-    { n: 4, title: "Сервер и белый список" },
-    { n: 5, title: "Пароль" },
-    { n: 6, title: "Готово" },
+    { n: 4, title: "Активация" },
+    { n: 5, title: "Сервер и белый список" },
+    { n: 6, title: "Пароль" },
+    { n: 7, title: "Готово" },
   ],
   stepDone: "Готово",
   stepCurrent: "Сейчас",
@@ -69,6 +72,8 @@ const RU_CUSTOMER: UiCopy = {
     "Tuskdesk, служба и подключение к серверу ТАСК ставятся сами. Адрес, ключ и белый список вводить не нужно.",
   adminNote: "Windows запросит права администратора.",
   installButton: "Установить Tuskdesk",
+  activationLabel: "Код активации",
+  activationPlaceholder: "128 символов, выдаёт ТАСК",
   waitingRights: "Права администратора",
   installGeneric: "Установка",
   waitingBarAria: "Ожидание подтверждения прав администратора",
@@ -99,9 +104,10 @@ const EN_CUSTOMER: UiCopy = {
     { n: 1, title: "Administrator rights" },
     { n: 2, title: "Installing Tuskdesk" },
     { n: 3, title: "Service" },
-    { n: 4, title: "Server and allow list" },
-    { n: 5, title: "Password" },
-    { n: 6, title: "Done" },
+    { n: 4, title: "Activation" },
+    { n: 5, title: "Server and allow list" },
+    { n: 6, title: "Password" },
+    { n: 7, title: "Done" },
   ],
   stepDone: "Done",
   stepCurrent: "Now",
@@ -119,6 +125,8 @@ const EN_CUSTOMER: UiCopy = {
     "Tuskdesk, the service, and the link to the Tusk Support server are installed for you. You do not enter address, key, or allow list.",
   adminNote: "Windows will ask for administrator approval.",
   installButton: "Install Tuskdesk",
+  activationLabel: "Activation code",
+  activationPlaceholder: "128 characters, issued by Tusk Support",
   waitingRights: "Administrator rights",
   installGeneric: "Install",
   waitingBarAria: "Waiting for administrator approval",
@@ -149,8 +157,9 @@ const RU_ENGINEER: UiCopy = {
     { n: 1, title: "Права администратора" },
     { n: 2, title: "Установка Tuskdesk" },
     { n: 3, title: "Служба" },
-    { n: 4, title: "Сервер" },
-    { n: 5, title: "Готово" },
+    { n: 4, title: "Активация" },
+    { n: 5, title: "Сервер" },
+    { n: 6, title: "Готово" },
   ],
   titleStart: "Установить Tuskdesk",
   titleResult: "Tuskdesk готов",
@@ -172,8 +181,9 @@ const EN_ENGINEER: UiCopy = {
     { n: 1, title: "Administrator rights" },
     { n: 2, title: "Installing Tuskdesk" },
     { n: 3, title: "Service" },
-    { n: 4, title: "Server" },
-    { n: 5, title: "Done" },
+    { n: 4, title: "Activation" },
+    { n: 5, title: "Server" },
+    { n: 6, title: "Done" },
   ],
   titleStart: "Install Tuskdesk",
   titleResult: "Tuskdesk is ready",

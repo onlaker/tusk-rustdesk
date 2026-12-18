@@ -1,6 +1,6 @@
 # Tuskdesk overlay (RustDesk 1.5.4)
 
-Неглубокий rebuild официального тега RustDesk под продукт **Tuskdesk 0.2.0**.
+Неглубокий rebuild официального тега RustDesk под продукт **Tuskdesk 0.3.0**.
 
 ## Pin
 
@@ -8,7 +8,7 @@
 
 - tag `1.5.4` / commit `244a2dc3e66453747902824b618f5a73dfd17d80`
 - `hbb_common` `4aa4ed26519b15ede45ca3fa5b955c687b4cd3ae`
-- product version `0.2.0` (протокол/`crate::VERSION` остаётся `1.5.4`)
+- product version `0.3.0` (протокол/`crate::VERSION` остаётся `1.5.4`)
 
 ## Что меняет overlay
 
@@ -16,9 +16,10 @@
 2. Пустой `RENDEZVOUS_SERVERS` — нет отката на публичный `rs-ny.rustdesk.com`.
 3. `tuskdesk-lock.json` рядом с EXE → `OVERWRITE_SETTINGS` (server / relay / key); штатный UI их не меняет.
 4. Auto-update выключен: `APP_NAME != RustDesk` → `is_custom_client()`; плюс `enable-check-update=N` в lock.
-5. About: `Tuskdesk 0.2.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК (баннер navy).
-6. `DisplayVersion` / winres ProductVersion = `0.2.0`.
+5. About: `Tuskdesk 0.3.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК (баннер navy).
+6. `DisplayVersion` / winres ProductVersion = `0.3.0`.
 7. Visual polish: иконки из `brand/` → `res/`, `flutter/assets/icon.svg`, и `flutter/windows/runner/resources/app_icon.ico` (taskbar/window); тема Flutter `MyTheme` navy `#033988`.
+8. Протокол 0.3.0: ключ установки в `C:\ProgramData\Tuskdesk\install.sk` (ACL: SYSTEM, Administrators, LocalService; группа Users не читает; ACL перенакладывается при upgrade), challenge-response на hbbs, grant на hbbr. Код активации в lock и в пакет не входит. В POST `/v1/activate` уходит `expected_role` в подписи; сервер сверяет до погашения кода. Команда: `Tuskdesk.exe --tuskdesk-activate CODE --role customer|engineer`.
 
 ## Сборка Windows
 
@@ -36,7 +37,7 @@ Remove-Item -Recurse -Force "$env:LOCALAPPDATA\tuskdesk-build" -ErrorAction Sile
 powershell -NoProfile -ExecutionPolicy Bypass -File .\client\overlay\Build-Tuskdesk.ps1
 ```
 
-Результат: `client\vendor\tuskdesk-0.2.0-x86_64.exe`.
+Результат: `client\vendor\tuskdesk-0.3.0-x86_64.exe`.
 
 Нужны toolchain RustDesk (как в официальном Windows CI):
 
@@ -94,4 +95,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\client\New-TuskSupportClie
   -Role engineer
 ```
 
-Без `-ServerIp`/`-PublicKey` (и `-EngineerId` для customer) или заполненного `client\tusk-support.client.json` упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка (`Tuskdesk.exe` / `Tuskdesk-engineer.exe` / `-en` варианты) и AGPL-архив `client\dist\Tuskdesk-0.2.0-source.zip`. Если нужен только EXE (clone AGPL к github.com падает по TLS): добавьте `-SkipAgplArchive`. См. `client/README.md`.
+Без `-ServerIp`/`-PublicKey` (и `-EngineerId` для customer) или заполненного `client\tusk-support.client.json` упаковка падает с явной ошибкой. Результат: offline IExpress-обёртка (`Tuskdesk.exe` / `Tuskdesk-engineer.exe` / `-en` варианты) и AGPL-архив `client\dist\Tuskdesk-0.3.0-source.zip`. Если нужен только EXE (clone AGPL к github.com падает по TLS): добавьте `-SkipAgplArchive`. См. `client/README.md`.
