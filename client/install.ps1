@@ -1127,10 +1127,23 @@ function Protect-InstallKeyAcl {
     Write-Log 'install-key-acl'
 }
 
+function Invoke-TuskdeskActivateWait([string]$ExePath, [string]$Code, [string]$Role) {
+    # Tuskdesk.exe is a GUI-subsystem binary. Windows PowerShell 5.1 does not wait
+    # for `& $exe ...`, so LASTEXITCODE is empty and activation.json is checked
+    # before HTTPS activation finishes. Start-Process -Wait returns the real exit.
+    $proc = Start-Process -FilePath $ExePath -ArgumentList @(
+        '--tuskdesk-activate', $Code, '--role', $Role
+    ) -Wait -PassThru -WindowStyle Hidden
+    if ($null -eq $proc) { return 1 }
+    if ($null -eq $proc.ExitCode) { return 1 }
+    return [int]$proc.ExitCode
+}
+
 function Invoke-TuskdeskActivation {
     $marker = Join-Path $DataDir 'activation.json'
     $code = Read-ActivationCode
-    if ((Test-Path -LiteralPath $marker) -and -not $code) {
+    # Already admitted: a reinstall must finish without a new one-time code.
+    if (Test-Path -LiteralPath $marker) {
         Write-Log 'activation-already'
         Protect-InstallKeyAcl
         return
@@ -1144,9 +1157,9 @@ function Invoke-TuskdeskActivation {
     }
     if (-not $exe) { throw $script:S.ProductNotFound }
     $role = if ($script:IsEngineer) { 'engineer' } else { 'customer' }
-    & $exe --tuskdesk-activate $code --role $role
+    $exitCode = Invoke-TuskdeskActivateWait $exe $code $role
     $code = $null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
+    if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
         throw $script:S.ActivationFailed
     }
     Protect-InstallKeyAcl
