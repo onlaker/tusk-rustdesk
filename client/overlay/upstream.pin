@@ -2,7 +2,7 @@
 # Do not float to nightly. Bump only with a deliberate retarget + retest.
 
 product_name=Tuskdesk
-product_version=0.3.0
+product_version=0.3.1
 
 upstream_repo=https://github.com/rustdesk/rustdesk
 upstream_tag=1.5.4

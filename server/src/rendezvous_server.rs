@@ -588,6 +588,10 @@ impl RendezvousServer {
                     } else {
                         Vec::new()
                     };
+                    // The controlled peer opens this TCP session, sends RelayResponse,
+                    // and must receive its own grant before it connects to hbbr.
+                    // The controller still gets the same grant on its punch socket.
+                    Self::send_to_sink_extra(sink, msg_out.clone(), extra.clone()).await;
                     allow_err!(self.send_to_tcp_sync_extra(msg_out, addr_b, extra).await);
                 }
                 Some(rendezvous_message::Union::PunchHoleSent(phs)) => {
