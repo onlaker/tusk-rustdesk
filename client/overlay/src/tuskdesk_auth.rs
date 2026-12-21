@@ -399,6 +399,10 @@ impl MessageBytes for RendezvousMessage {
     }
 }
 
+pub fn has_relay_grant(uuid: &str) -> bool {
+    GRANTS.lock().unwrap().contains_key(uuid)
+}
+
 pub fn encode_relay_frame(uuid: &str, inner: &[u8]) -> ResultType<Vec<u8>> {
     let grant = GRANTS
         .lock()

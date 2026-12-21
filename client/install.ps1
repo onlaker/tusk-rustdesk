@@ -7,7 +7,7 @@ $ServerIp = '__SERVER_IP__'
 $PublicKey = '__PUBLIC_KEY__'
 $EngineerId = '__ENGINEER_ID__'
 $ProductName = 'Tuskdesk'
-$ProductVersion = [version]'0.3.0'
+$ProductVersion = [version]'0.3.1'
 $UpstreamVersion = [version]'1.5.4'
 $ServiceName = 'Tuskdesk'
 $DataDir = 'C:\ProgramData\Tuskdesk'
@@ -1545,18 +1545,18 @@ function Invoke-SelfTest {
         }
     }
     $script:SelfTestFailed = $false
-    Assert-equal 'parse-build' (Convert-ProductVersion '0.3.0+1') ([version]'0.3.0')
+    Assert-equal 'parse-build' (Convert-ProductVersion '0.3.1+1') ([version]'0.3.1')
     Assert-equal 'parse-plain' (Convert-ProductVersion '0.1.0') ([version]'0.1.0')
     Assert-equal 'parse-upstream' (Convert-ProductVersion '1.5.4+72') ([version]'1.5.4')
     Assert-equal 'parse-garbage' (Convert-ProductVersion 'nope') $null
     Assert-equal 'ver-unreadable' (Get-TuskdeskVersionDecision $null) 'unreadable'
     Assert-equal 'ver-older' (Get-TuskdeskVersionDecision ([version]'0.1.0')) 'upgrade'
-    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'same'
+    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.3.1')) 'same'
     Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.4.0')) 'newer'
     Assert-equal 'product-const' $ProductName 'Tuskdesk'
-    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') $null) ([version]'0.3.0')
-    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') ([version]'0.3.0')) ([version]'0.3.0')
-    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.3.0')) ([version]'0.3.0')
+    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.1') $null) ([version]'0.3.1')
+    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.1') ([version]'0.3.1')) ([version]'0.3.1')
+    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.3.1')) ([version]'0.3.1')
     Assert-equal 'ver-select-misbrand-noreg' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') $null) $null
     Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
     Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'

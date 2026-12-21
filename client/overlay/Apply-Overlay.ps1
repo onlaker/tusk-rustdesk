@@ -131,22 +131,24 @@ Replace-Once $flutterRunnerRc `
     'VALUE "ProductName", "RustDesk" "\0"' `
     'VALUE "ProductName", "Tuskdesk" "\0"' `
     'Flutter Runner.rc ProductName'
-# Pin product FileVersion/ProductVersion strings to 0.3.0 (FLUTTER_VERSION stays upstream for protocol).
+# Pin product FileVersion/ProductVersion strings to 0.3.1 (FLUTTER_VERSION stays upstream for protocol).
 $rcText = [System.IO.File]::ReadAllText($flutterRunnerRc, $utf8)
-if ($rcText -notmatch 'VALUE "FileVersion", "0\.2\.0"') {
+$rcText = $rcText.Replace('VALUE "FileVersion", "0.3.0" "\0"', 'VALUE "FileVersion", "0.3.1" "\0"')
+$rcText = $rcText.Replace('VALUE "ProductVersion", "0.3.0" "\0"', 'VALUE "ProductVersion", "0.3.1" "\0"')
+if ($rcText -notmatch 'VALUE "FileVersion", "0\.3\.1"') {
     $rcOldFv = 'VALUE "FileVersion", VERSION_AS_STRING "\0"'
-    $rcNewFv = 'VALUE "FileVersion", "0.3.0" "\0"'
+    $rcNewFv = 'VALUE "FileVersion", "0.3.1" "\0"'
     if (-not $rcText.Contains($rcOldFv)) { throw 'Flutter Runner.rc FileVersion VERSION_AS_STRING not found' }
     $rcText = $rcText.Replace($rcOldFv, $rcNewFv)
 }
-if ($rcText -notmatch 'VALUE "ProductVersion", "0\.2\.0"') {
+if ($rcText -notmatch 'VALUE "ProductVersion", "0\.3\.1"') {
     $rcOldPv = 'VALUE "ProductVersion", VERSION_AS_STRING "\0"'
-    $rcNewPv = 'VALUE "ProductVersion", "0.3.0" "\0"'
+    $rcNewPv = 'VALUE "ProductVersion", "0.3.1" "\0"'
     if (-not $rcText.Contains($rcOldPv)) { throw 'Flutter Runner.rc ProductVersion VERSION_AS_STRING not found' }
     $rcText = $rcText.Replace($rcOldPv, $rcNewPv)
 }
 [System.IO.File]::WriteAllText($flutterRunnerRc, $rcText, $utf8)
-Write-Host 'Flutter Runner.rc product identity set to Tuskdesk 0.3.0'
+Write-Host 'Flutter Runner.rc product identity set to Tuskdesk 0.3.1'
 
 Replace-Once $configRs `
     'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' `
@@ -263,12 +265,16 @@ if ($buildText -notmatch 'Tuskdesk product version') {
 res.set_icon("res/icon.ico")
             // Tuskdesk product version (protocol crate::VERSION stays upstream).
             .set("ProductName", "Tuskdesk")
-            .set("ProductVersion", "0.3.0")
-            .set("FileVersion", "0.3.0.0")
+            .set("ProductVersion", "0.3.1")
+            .set("FileVersion", "0.3.1.0")
 '@
     $buildText = $buildText.Replace($needle, $inject)
     [System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
 }
+$buildText = [System.IO.File]::ReadAllText($buildRs, $utf8)
+$buildText = $buildText.Replace('.set("ProductVersion", "0.3.0")', '.set("ProductVersion", "0.3.1")')
+$buildText = $buildText.Replace('.set("FileVersion", "0.3.0.0")', '.set("FileVersion", "0.3.1.0")')
+[System.IO.File]::WriteAllText($buildRs, $buildText, $utf8)
 
 # --- Visual polish: icons (app / tray / Flutter Windows runner) ---
 $res = Join-Path $root 'res'
@@ -326,7 +332,7 @@ $lit = @'
 '@
 $aboutNew = @'
               SelectionArea(
-                  child: Text('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4')
+                  child: Text('Tuskdesk 0.3.1 - на базе RustDesk 1.5.4')
                       .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('На базе RustDesk (AGPL-3.0). Архив исходников поставляется рядом с установщиком.')
@@ -339,9 +345,13 @@ if ($about.Contains($lit)) {
     $about = $about.Replace($lit, $aboutNew)
 } elseif ($about.Contains($lit.Replace("`n", "`r`n"))) {
     $about = $about.Replace($lit.Replace("`n", "`r`n"), $aboutNew.Replace("`n", "`r`n"))
-} elseif ($about.Contains('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4') -or
+} elseif ($about.Contains('Tuskdesk 0.3.1 - на базе RustDesk 1.5.4') -or
+           $about.Contains('Tuskdesk 0.3.1 · на базе RustDesk 1.5.4') -or
+           $about.Contains('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4') -or
            $about.Contains('Tuskdesk 0.3.0 · на базе RustDesk 1.5.4')) {
     Write-Host 'About dual-version already present'
+    $about = $about.Replace('Tuskdesk 0.3.0 - на базе RustDesk 1.5.4', 'Tuskdesk 0.3.1 - на базе RustDesk 1.5.4')
+    $about = $about.Replace('Tuskdesk 0.3.0 · на базе RustDesk 1.5.4', 'Tuskdesk 0.3.1 · на базе RustDesk 1.5.4')
 } else {
     throw 'About Version block not found for dual-version patch'
 }
@@ -482,8 +492,27 @@ Replace-Once $med @'
 '@ @'
         let td_nonce = crate::tuskdesk_auth::tcp_handshake(&mut socket).await?;
         crate::tuskdesk_auth::send_tcp_msg(&mut socket, &td_nonce, &msg_out).await?;
+        // Forced relay: this peer invents the UUID, so the grant is not in the
+        // PunchHole. hbbs returns it on this same TCP session. Do not open hbbr
+        // until that grant is stored.
+        if !crate::tuskdesk_auth::has_relay_grant(&uuid) {
+            let reply = crate::get_next_nonkeyexchange_msg(&mut socket, Some(CONNECT_TIMEOUT))
+                .await
+                .ok_or_else(|| anyhow::anyhow!("relay grant reply timeout"))?;
+            if reply.union.is_none() {
+                bail!("relay grant reply was empty");
+            }
+        }
+        if !crate::tuskdesk_auth::has_relay_grant(&uuid) {
+            bail!("no relay grant for this session");
+        }
         crate::create_relay_connection(
 '@ 'relay response to hbbs'
+Replace-Once $med @'
+                .ok_or_else(|| anyhow!("relay grant reply timeout"))?;
+'@ @'
+                .ok_or_else(|| anyhow::anyhow!("relay grant reply timeout"))?;
+'@ 'relay grant timeout macro'
 Replace-Once $med @'
         let bytes = msg_out.write_to_bytes()?;
         socket.send_raw(bytes).await?;

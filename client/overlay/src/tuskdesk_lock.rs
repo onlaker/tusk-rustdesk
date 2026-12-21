@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const TUSKDESK_PRODUCT_VERSION: &str = "0.3.0";
+pub const TUSKDESK_PRODUCT_VERSION: &str = "0.3.1";
 pub const TUSKDESK_UPSTREAM_VERSION: &str = "1.5.4";
 pub const TUSKDESK_LOCK_FILE: &str = "tuskdesk-lock.json";
 
