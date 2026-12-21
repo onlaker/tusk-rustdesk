@@ -347,6 +347,41 @@ function Publish-IExpress([string]$StageDir, [string]$SedFile, [string]$Target, 
     & $iexpress /N /Q $SedFile | Out-Null
 }
 
+function Find-MtExe {
+    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    if (Test-Path -LiteralPath $kits) {
+        $hit = Get-ChildItem -LiteralPath $kits -Recurse -Filter mt.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\mt\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+    $cmd = Get-Command mt.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Set-InstallerRequireAdministrator([string]$ExePath) {
+    # Double-click of the outer pack must raise UAC before IExpress extracts or
+    # the setup window opens. The installed Tuskdesk.exe is not stamped.
+    $manifest = Join-Path $Root 'installer-require-admin.manifest'
+    if (-not (Test-Path -LiteralPath $manifest)) {
+        throw "Missing $manifest"
+    }
+    $mt = Find-MtExe
+    if (-not $mt) {
+        throw 'mt.exe not found. Install the Windows SDK so the installer can request requireAdministrator.'
+    }
+    & $mt -nologo -manifest $manifest "-outputresource:$ExePath;#1"
+    if ($LASTEXITCODE -ne 0) {
+        throw "mt.exe failed to stamp requireAdministrator on $ExePath (exit $LASTEXITCODE)"
+    }
+    $ascii = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($ExePath))
+    if ($ascii -notlike '*requireAdministrator*') {
+        throw "Packed EXE is missing requireAdministrator: $ExePath"
+    }
+}
+
 Publish-IExpress $stage $sedPath $worker 'wscript.exe //B //Nologo launch.vbs' '0' @('launch.vbs', 'install.ps1', 'tuskdesk-setup.exe', 'tuskdesk-lock.json')
 $workerItem = Get-Item -LiteralPath $worker -ErrorAction SilentlyContinue
 if (-not $workerItem -or $workerItem.Length -lt 5MB) {
@@ -380,9 +415,10 @@ $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $out = Join-Path $dist $packedName
 Copy-Item -LiteralPath $packed -Destination $out -Force
+Set-InstallerRequireAdministrator $out
 if (-not $IsEngineer -and $Language -eq 'ru') {
     # Keep legacy filename for existing runbooks during the 0.3.0 cutover.
-    Copy-Item -LiteralPath $packed -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
+    Copy-Item -LiteralPath $out -Destination (Join-Path $dist 'Tusk-Support.exe') -Force
 }
 Remove-Item -LiteralPath 'C:\TuskdeskBuild' -Recurse -Force
 

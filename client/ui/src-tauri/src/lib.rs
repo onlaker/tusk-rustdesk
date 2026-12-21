@@ -265,6 +265,32 @@ fn map_launch_error(err: windows::core::Error) -> String {
     msg_launch_failed().to_string()
 }
 
+fn process_is_elevated() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut returned = 0u32;
+        let ok = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        );
+        let _ = CloseHandle(token);
+        ok.is_ok() && elevation.TokenIsElevated != 0
+    }
+}
+
 fn launch_elevated(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
@@ -279,7 +305,10 @@ fn launch_elevated(path: &Path) -> Result<(), String> {
         value.encode_wide().chain(std::iter::once(0)).collect()
     };
     let file = wide(path.as_os_str());
-    let verb: Vec<u16> = std::ffi::OsStr::new("runas")
+    // The outer pack already requested requireAdministrator. A second runas
+    // would prompt again after the code is entered.
+    let verb_name = if process_is_elevated() { "open" } else { "runas" };
+    let verb: Vec<u16> = std::ffi::OsStr::new(verb_name)
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();

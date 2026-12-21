@@ -133,6 +133,15 @@ pub fn ensure_install_key() -> Result<(sign::PublicKey, sign::SecretKey)> {
 fn restrict_key_acl(path: &PathBuf) {
     #[cfg(windows)]
     {
+        use std::os::windows::process::CommandExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // Handshake retries load the install key every few seconds. Re-running
+        // icacls each time flashes a console on the desktop.
+        static ACL_APPLIED: AtomicBool = AtomicBool::new(false);
+        if ACL_APPLIED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let p = path.to_string_lossy().to_string();
         let _ = std::process::Command::new("icacls")
             .args([
@@ -145,10 +154,12 @@ fn restrict_key_acl(path: &PathBuf) {
                 "/grant:r",
                 "*S-1-5-19:(R)",
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
         // Drop a previous Users:(R) grant if an older build left it.
         let _ = std::process::Command::new("icacls")
             .args([&p, "/remove:g", "*S-1-5-32-545"])
+            .creation_flags(CREATE_NO_WINDOW)
             .status();
     }
     #[cfg(not(windows))]
