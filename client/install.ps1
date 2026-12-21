@@ -557,13 +557,41 @@ function Wait-External([System.Diagnostics.Process]$Process, [string]$StatusText
     }
 }
 
+function ConvertTo-NativeArgumentString([string[]]$ArgList) {
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($ArgList)) {
+        $v = [string]$a
+        # PowerShell drops '' when calling a native EXE, so `--option id-whitelist ''`
+        # becomes a query. Pass an explicit empty argv entry instead.
+        if ($v -eq '') {
+            [void]$parts.Add('""')
+        } elseif ($v -match '[\s"]') {
+            [void]$parts.Add(('"{0}"' -f ($v -replace '"', '\"')))
+        } else {
+            [void]$parts.Add($v)
+        }
+    }
+    return ($parts -join ' ')
+}
+
 function Invoke-Rd([string[]]$ArgList) {
     if (-not $script:ProductExe -or -not (Test-Path -LiteralPath $script:ProductExe)) {
         throw $script:S.ProductNotFound
     }
     $shown = @($ArgList)
     if ($shown.Count -ge 2 -and $shown[0] -eq '--password') { $shown[1] = '***' }
-    $out = (& $script:ProductExe @ArgList 2>&1 | Out-String).Trim()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:ProductExe
+    $psi.Arguments = ConvertTo-NativeArgumentString $ArgList
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    $out = (($stdout + $stderr) | Out-String).Trim()
     $flat = ($out -replace '\s+', ' ')
     if ($flat.Length -gt 300) { $flat = $flat.Substring(0, 300) }
     Write-Log ('rd ' + ($shown -join ' ') + ' => ' + $flat)
@@ -1536,6 +1564,8 @@ function Invoke-SelfTest {
     Assert-equal 'role-default' (Resolve-ClientRole '__CLIENT_ROLE__') 'customer'
     Assert-equal 'role-customer' (Resolve-ClientRole 'customer') 'customer'
     Assert-equal 'role-engineer' (Resolve-ClientRole 'engineer') 'engineer'
+    Assert-equal 'native-args-empty' (ConvertTo-NativeArgumentString @('--option', 'id-whitelist', '')) '--option id-whitelist ""'
+    Assert-equal 'native-args-plain' (ConvertTo-NativeArgumentString @('--option', 'id-whitelist')) '--option id-whitelist'
     Assert-equal 'engid-single' (Normalize-EngineerIdList 'CIENG01') 'CIENG01'
     Assert-equal 'engid-multi' (Normalize-EngineerIdList '1394685217, 378658388') '1394685217,378658388'
     Assert-equal 'engid-trim-spaces' (Normalize-EngineerIdList '  abcdef , ghijkl  ') 'abcdef,ghijkl'
