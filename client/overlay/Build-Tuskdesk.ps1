@@ -43,7 +43,9 @@ function Test-SafeBuildPath([string]$Path) {
 
 function Get-DefaultBuildRoot([string]$UpstreamTag) {
     $drive = $env:SystemDrive
-    if ([string]::IsNullOrWhiteSpace($drive)) { $drive = 'C:' }
+    if ([string]::IsNullOrWhiteSpace($drive) -or -not (Test-Path -LiteralPath $drive)) {
+        $drive = [System.IO.Path]::GetTempPath()
+    }
     return (Join-Path $drive ('tuskdesk-build\rustdesk-' + $UpstreamTag))
 }
 
@@ -630,8 +632,11 @@ function Ensure-WindowsGitOnPath {
     # Prefer official Git for Windows over Hermes/portable git. Pub's local
     # `git clone` of cached packages needs git-upload-pack on PATH; some
     # alternate Git installs break that (exit 128 / "command not found").
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd'),
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd')
+    }
+    $candidates += @(
         'C:\Program Files\Git\cmd',
         'C:\Program Files (x86)\Git\cmd'
     )
