@@ -513,9 +513,50 @@ function Set-AdminOnlyAcl([string]$LiteralPath) {
     Set-Acl -LiteralPath $LiteralPath -AclObject $acl
 }
 
+function Get-InstallKeyIcaclsGrantArgs {
+    # Users may read the install key so an unelevated GUI can complete the
+    # handshake. Users must not get write/modify/full. LocalService stays readable
+    # for the service. Inheritance stays off so password.txt is not opened up.
+    return @(
+        '/inheritance:r',
+        '/grant:r', '*S-1-5-18:(F)',
+        '/grant:r', '*S-1-5-32-544:(F)',
+        '/grant:r', '*S-1-5-19:(R)',
+        '/grant:r', '*S-1-5-32-545:(R)'
+    )
+}
+
+function Set-DataDirAcl([string]$LiteralPath) {
+    # Directory: SYSTEM/Administrators full; Users and LocalService traverse/list.
+    # Inheritance stays off. password.txt keeps a separate admin-only ACL.
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $none = [System.Security.AccessControl.InheritanceFlags]::None
+    $propagation = [System.Security.AccessControl.PropagationFlags]::None
+    foreach ($sid in @('S-1-5-32-544', 'S-1-5-18')) {
+        $account = New-Object System.Security.Principal.SecurityIdentifier $sid
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            $account, 'FullControl', $inherit, $propagation, 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    foreach ($sid in @('S-1-5-32-545', 'S-1-5-19')) {
+        $account = New-Object System.Security.Principal.SecurityIdentifier $sid
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            $account, 'ReadAndExecute', $none, $propagation, 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $LiteralPath -AclObject $acl
+}
+
+function Protect-UserReadableFileAcl([string]$LiteralPath) {
+    if (-not (Test-Path -LiteralPath $LiteralPath)) { return }
+    & icacls.exe $LiteralPath /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-32-545:(R)' | Out-Null
+}
+
 function Initialize-DataDir {
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-    try { Set-AdminOnlyAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
+    try { Set-DataDirAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
     $script:LogPath = Join-Path $DataDir 'install.log'
 }
 
@@ -1262,12 +1303,19 @@ function Read-ActivationCode {
 }
 
 function Protect-InstallKeyAcl {
-    # SYSTEM + Administrators full; LocalService read. No Users group.
-    # Re-applied on upgrade so older builds that granted Users:(R) are tightened.
+    # SYSTEM + Administrators full; LocalService and Users read. No Users write.
+    # Re-applied on upgrade so an unelevated daily launch can read the key.
+    try { Set-DataDirAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
+    $passwordPath = Join-Path $DataDir 'password.txt'
+    if (Test-Path -LiteralPath $passwordPath) {
+        try { Set-AdminOnlyAcl $passwordPath } catch { Write-Log ('acl-file ' + $_.Exception.Message) }
+    }
+    $activationPath = Join-Path $DataDir 'activation.json'
+    Protect-UserReadableFileAcl $activationPath
     $path = Join-Path $DataDir 'install.sk'
     if (-not (Test-Path -LiteralPath $path)) { return }
-    & icacls.exe $path /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-19:(R)' | Out-Null
-    & icacls.exe $path /remove:g '*S-1-5-32-545' 2>$null | Out-Null
+    $grantArgs = @(Get-InstallKeyIcaclsGrantArgs)
+    & icacls.exe $path @grantArgs | Out-Null
     Write-Log 'install-key-acl'
 }
 
@@ -1695,6 +1743,18 @@ function Invoke-SelfTest {
     Assert-equal 'svc-real-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --service') $true
     Assert-equal 'svc-import-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --import-config "C:\Users\x\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml"') $false
     Assert-equal 'svc-empty-path' (Test-TuskdeskRealServicePath '') $false
+    $keyGrants = @(Get-InstallKeyIcaclsGrantArgs)
+    $keyGrantText = [string]::Join(' ', $keyGrants)
+    Assert-equal 'install-key-acl-users-read' ($keyGrantText.Contains('*S-1-5-32-545:(R)')) $true
+    Assert-equal 'install-key-acl-localservice-read' ($keyGrantText.Contains('*S-1-5-19:(R)')) $true
+    Assert-equal 'install-key-acl-system-full' ($keyGrantText.Contains('*S-1-5-18:(F)')) $true
+    Assert-equal 'install-key-acl-admins-full' ($keyGrantText.Contains('*S-1-5-32-544:(F)')) $true
+    Assert-equal 'install-key-acl-no-users-full' ($keyGrantText.Contains('*S-1-5-32-545:(F)')) $false
+    Assert-equal 'install-key-acl-no-users-modify' ($keyGrantText.Contains('*S-1-5-32-545:(M)')) $false
+    Assert-equal 'install-key-acl-no-users-write' ($keyGrantText.Contains('*S-1-5-32-545:(W)')) $false
+    Assert-equal 'install-key-acl-no-everyone' ($keyGrantText.Contains('S-1-1-0')) $false
+    $protectFn = [string]${function:Protect-InstallKeyAcl}
+    Assert-equal 'install-key-acl-no-users-remove' ($protectFn.Contains('/remove:g')) $false
     try {
         Normalize-EngineerIdList 'bad*' | Out-Null
         Write-Host 'FAIL engid-reject-star'
@@ -1741,6 +1801,32 @@ function Invoke-SelfTest {
     }
     $tmpRoot = $env:TEMP
     if (-not $tmpRoot) { $tmpRoot = [System.IO.Path]::GetTempPath() }
+    if ($env:OS -eq 'Windows_NT') {
+        $aclTmp = Join-Path $tmpRoot ('tusk-sk-' + [guid]::NewGuid().ToString('n') + '.bin')
+        try {
+            [System.IO.File]::WriteAllBytes($aclTmp, [byte[]](1, 2, 3, 4))
+            $grantArgs = @(Get-InstallKeyIcaclsGrantArgs)
+            & icacls.exe $aclTmp @grantArgs | Out-Null
+            $acl = Get-Acl -LiteralPath $aclTmp
+            $usersSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+            $userRules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+                Where-Object { $_.IdentityReference -eq $usersSid })
+            $usersRead = $false
+            $usersWrite = $false
+            foreach ($rule in $userRules) {
+                if ($rule.AccessControlType -ne 'Allow') { continue }
+                $rightsText = [string]$rule.FileSystemRights
+                if ($rightsText -match 'Read') { $usersRead = $true }
+                if ($rightsText -match 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership') {
+                    $usersWrite = $true
+                }
+            }
+            Assert-equal 'install-key-acl-win-users-read' $usersRead $true
+            Assert-equal 'install-key-acl-win-users-write' $usersWrite $false
+        } finally {
+            Remove-Item -LiteralPath $aclTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
     $toml = Join-Path $tmpRoot ('tusk-pw-' + [guid]::NewGuid().ToString('n') + '.toml')
     try {
         [System.IO.File]::WriteAllText($toml, "password = 'old'`r`nsalt = 'abc'`r`n")

@@ -19,7 +19,7 @@
 5. About: `Tuskdesk 0.3.0 · на базе RustDesk 1.5.4` + AGPL / контакт ТАСК (баннер navy).
 6. `DisplayVersion` / winres ProductVersion = `0.3.0`.
 7. Visual polish: иконки из `brand/` → `res/`, `flutter/assets/icon.svg`, и `flutter/windows/runner/resources/app_icon.ico` (taskbar/window); тема Flutter `MyTheme` navy `#033988`.
-8. Протокол 0.3.0: ключ установки в `C:\ProgramData\Tuskdesk\install.sk` (ACL: SYSTEM, Administrators, LocalService; группа Users не читает; ACL перенакладывается при upgrade), challenge-response на hbbs, grant на hbbr. Код активации в lock и в пакет не входит. В POST `/v1/activate` уходит `expected_role` в подписи; сервер сверяет до погашения кода. Команда: `Tuskdesk.exe --tuskdesk-activate CODE --role customer|engineer`.
+8. Протокол 0.3.0: ключ установки в `C:\ProgramData\Tuskdesk\install.sk` (ACL: SYSTEM и Administrators full; LocalService и Users read; Users не пишут; ACL перенакладывается при upgrade и при загрузке ключа), challenge-response на hbbs, grant на hbbr. Код активации в lock и в пакет не входит. В POST `/v1/activate` уходит `expected_role` в подписи; сервер сверяет до погашения кода. Команда: `Tuskdesk.exe --tuskdesk-activate CODE --role customer|engineer`.
 
 ## Сборка Windows
 

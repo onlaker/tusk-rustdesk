@@ -111,13 +111,21 @@ type Result<T> = std::result::Result<T, hbb_common::anyhow::Error>;
 pub fn ensure_install_key() -> Result<(sign::PublicKey, sign::SecretKey)> {
     let _ = hbb_common::sodiumoxide::init();
     let path = key_path();
-    if let Ok(raw) = fs::read(&path) {
-        if raw.len() == sign::SECRETKEYBYTES {
+    match fs::read(&path) {
+        Ok(raw) if raw.len() == sign::SECRETKEYBYTES => {
             let sk = sign::SecretKey::from_slice(&raw).ok_or_else(|| anyhow!("install key"))?;
             let pk = sign::PublicKey::from_slice(&raw[32..]).ok_or_else(|| anyhow!("install pk"))?;
-            // Re-apply ACL on upgrade so older Users:(R) grants are removed.
+            // Re-apply ACL on load so an upgraded install grants Users read
+            // without making the key writable.
             restrict_key_acl(&path);
             return Ok((pk, sk));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            // Access denied must not be treated as a missing key: rewriting
+            // would fail the same way and could hide the real ACL problem.
+            return Err(err).context("read install key");
         }
     }
     fs::create_dir_all(data_dir())?;
@@ -127,9 +135,8 @@ pub fn ensure_install_key() -> Result<(sign::PublicKey, sign::SecretKey)> {
     Ok((pk, sk))
 }
 
-/// SYSTEM + Administrators full; LocalService read. No Users group — a normal
-/// interactive login must not read the private install key. Re-applied on every
-/// load so upgrades tighten an older ACL that granted Users:(R).
+/// SYSTEM + Administrators full; LocalService and Users read. Users do not get
+/// write. Re-applied on load so a normal unelevated GUI can complete admission.
 fn restrict_key_acl(path: &PathBuf) {
     #[cfg(windows)]
     {
@@ -142,6 +149,19 @@ fn restrict_key_acl(path: &PathBuf) {
             return;
         }
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let dir = data_dir();
+        let dir_s = dir.to_string_lossy().to_string();
+        // Users need traverse/list on the data dir; password.txt stays admin-only.
+        let _ = std::process::Command::new("icacls")
+            .args([
+                &dir_s,
+                "/grant:r",
+                "*S-1-5-32-545:(RX)",
+                "/grant:r",
+                "*S-1-5-19:(RX)",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
         let p = path.to_string_lossy().to_string();
         let _ = std::process::Command::new("icacls")
             .args([
@@ -153,18 +173,42 @@ fn restrict_key_acl(path: &PathBuf) {
                 "*S-1-5-32-544:(F)",
                 "/grant:r",
                 "*S-1-5-19:(R)",
+                "/grant:r",
+                "*S-1-5-32-545:(R)",
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
-        // Drop a previous Users:(R) grant if an older build left it.
-        let _ = std::process::Command::new("icacls")
-            .args([&p, "/remove:g", "*S-1-5-32-545"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
+        restrict_activation_acl();
     }
     #[cfg(not(windows))]
     {
         let _ = path;
+    }
+}
+
+fn restrict_activation_acl() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let activation = activation_path();
+        if !activation.is_file() {
+            return;
+        }
+        let a = activation.to_string_lossy().to_string();
+        let _ = std::process::Command::new("icacls")
+            .args([
+                &a,
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(F)",
+                "/grant:r",
+                "*S-1-5-32-544:(F)",
+                "/grant:r",
+                "*S-1-5-32-545:(R)",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
     }
 }
 
@@ -483,6 +527,7 @@ pub fn activate(code: &str, expect_role: &str) -> ResultType<String> {
         "public_key": hex::encode(pk.0),
     });
     fs::write(activation_path(), serde_json::to_vec_pretty(&record)?)?;
+    restrict_activation_acl();
     Ok(role)
 }
 
