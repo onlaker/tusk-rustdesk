@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Tuskdesk">
+  <rect width="256" height="256" rx="48" fill="#033988"/>
+  <path fill="#FFFFFF" d="M32 56H224V89.6H164V216H120V89.6H65.6L44 76Z"/>
+  <!-- Navy knockout keeps the monitor readable where it overlaps the T. -->
+  <rect x="47" y="131" width="100" height="74" rx="15" fill="#033988"/>
+  <rect x="81" y="199" width="32" height="16" fill="#033988"/>
+  <rect x="65" y="207" width="64" height="21" rx="7" fill="#033988"/>
+  <rect x="52" y="136" width="90" height="64" rx="10" fill="#FFFFFF"/>
+  <rect x="60" y="144" width="74" height="48" rx="5" fill="#033988"/>
+  <rect x="86" y="200" width="22" height="14" fill="#FFFFFF"/>
+  <rect x="70" y="212" width="54" height="11" rx="5" fill="#FFFFFF"/>
+</svg>

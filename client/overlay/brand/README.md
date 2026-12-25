@@ -1,6 +1,6 @@
 # Tuskdesk brand assets
 
-Navy/blue product identity for Tuskdesk 0.3.0 (UI product). App mark is a soft-industrial **tusk + remote-desk** glyph — not the company wordmark and not the old letter-T mini mark.
+Navy/blue product identity for Tuskdesk 0.3.1 (UI product). App mark is the letter **T** plus a minimalist monitor in the lower-left. The monitor overlaps the T by about one quarter. Company brand **TuskRobots** stays separate.
 
 | File | Use |
 | --- | --- |
@@ -17,4 +17,4 @@ Navy/blue product identity for Tuskdesk 0.3.0 (UI product). App mark is a soft-i
 - `flutter/assets/icon.ico` (Win32 `LoadCustomIcon` → `data\flutter_assets\assets\icon.ico`)
 - `flutter/windows/runner/resources/app_icon.ico` (`Runner.rc` `IDI_APP_ICON` taskbar/window fallback)
 
-Do not change locked server/key behaviour here.
+Source pack: `client/overlay/brand-future/`. Do not change locked server/key behaviour here.
