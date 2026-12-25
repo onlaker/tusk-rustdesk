@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { codeLength, codeStatus, normalizeCode, retryMode, safeDetail } from "./activation";
 import markIcon from "./assets/tuskdesk-mark.png";
 import { copyFor, parseUiLang, parseUiRole, type UiCopy, type UiLang, type UiRole } from "./i18n";
 
@@ -104,8 +105,7 @@ function useEasedStepProgress(
 }
 
 function ensureSentence(text: string, fallback: string): string {
-  const trimmed = text.trim();
-  if (!trimmed) return fallback;
+  const trimmed = safeDetail(text, fallback);
   return /[.!?…]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
@@ -175,6 +175,10 @@ export function App() {
   const [copyError, setCopyError] = useState("");
   const [launching, setLaunching] = useState(false);
   const [activationCode, setActivationCode] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [retry, setRetry] = useState<ReturnType<typeof retryMode>>("edit");
+  const status = codeStatus(activationCode);
+  const canInstall = !launching && (retry === "resume" || status === "ready");
   const [watch, setWatch] = useState(false);
   const baselineRef = useRef<number | null>(null);
   const baselineLenRef = useRef<number | null>(null);
@@ -218,15 +222,22 @@ export function App() {
   useEffect(() => {
     if (!watch || phase !== "progress") return;
     let stopped = false;
+    let polling = false;
 
     const tick = async () => {
+      if (stopped || polling) return;
+      polling = true;
       try {
         const snap = await invoke<StatusSnap>("poll_status");
         if (stopped) return;
 
         if (snap.progress?.id === "error") {
+          const mode = retryMode(snap.progress.index, retry === "resume");
+          setRetry(mode);
+          if (mode !== "edit") setActivationCode("");
           setProgress(snap.progress);
-          setErrorText(errorSentence(snap.progress, t.stoppedFallback));
+          setErrorText(mode === "replace" ? t.activationFailed : errorSentence(snap.progress, t.stoppedFallback));
+          setWatch(false);
           setPhase("error");
           return;
         }
@@ -255,6 +266,8 @@ export function App() {
           (isEngineerResult(result) || result.id.trim() !== "");
 
         if (fresh && result) {
+          setActivationCode("");
+          setWatch(false);
           setCredentials(result);
           setPhase("result");
           return;
@@ -263,6 +276,9 @@ export function App() {
         if (snap.progress?.id === "done") {
           if (doneSinceRef.current === null) doneSinceRef.current = Date.now();
           if (Date.now() - doneSinceRef.current > 10000) {
+            setRetry("resume");
+            setActivationCode("");
+            setWatch(false);
             setErrorText(t.resultMissing);
             setPhase("error");
           }
@@ -271,6 +287,8 @@ export function App() {
         }
       } catch {
         // A half-written file or a busy disk should not replace the current stage.
+      } finally {
+        polling = false;
       }
     };
 
@@ -282,11 +300,12 @@ export function App() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [phase, watch, t]);
+  }, [phase, watch, t, retry]);
 
   async function startInstall() {
-    if (lockRef.current) return;
+    if (!canInstall || lockRef.current) return;
     lockRef.current = true;
+    if (retry === "replace") setRetry("edit");
     setLaunching(true);
     setWatch(false);
     setCopied(false);
@@ -301,14 +320,17 @@ export function App() {
     begunAtRef.current = Date.now();
     setPhase("progress");
     try {
-      const begun = await invoke<BeginPayload>("begin_install", { code: activationCode });
+      const begun = await invoke<BeginPayload>("begin_install", {
+        code: retry === "resume" ? "" : activationCode,
+      });
       baselineRef.current = begun.result_mtime_ms;
       baselineLenRef.current = begun.result_len;
       // Prefer payload clock when present; otherwise treat any written_at as post-begin.
       baselineWrittenRef.current = null;
       setWatch(true);
     } catch (error) {
-      setErrorText(invokeError(t, error));
+      setErrorText(typeof error === "string" && error.startsWith("activation code ")
+        ? t.activationFailed : invokeError(t, error));
       setPhase("error");
     } finally {
       setLaunching(false);
@@ -392,26 +414,53 @@ export function App() {
 
         <section className="stage" data-screen={phase} aria-live="polite">
           <h1>{title}</h1>
-          <p className="lead">{lead}</p>
+          <p className="lead">{phase === "error" && retry === "replace" ? t.activationRetry : lead}</p>
 
-          {phase === "start" ? (
+          {phase === "start" || phase === "error" ? (
             <div className="stack">
-              <article className="card">
-                <p>{t.cardBody}</p>
-                <p className="note note-warn">{t.adminNote}</p>
-                <label className="note" htmlFor="activation-code">{t.activationLabel}</label>
-                <input
-                  id="activation-code"
-                  value={activationCode}
-                  onChange={(event) => setActivationCode(event.target.value.trim())}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={t.activationPlaceholder}
-                />
-                <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching || activationCode.length !== 128}>
-                  {t.installButton}
+              <form className="card activation" onSubmit={(event) => {
+                event.preventDefault();
+                void startInstall();
+              }}>
+                {phase === "error" ? <p className="note note-danger" role="alert">{errorText}</p> : null}
+                {retry === "resume" ? (
+                  <p>{t.activationComplete}</p>
+                ) : (
+                  <div>
+                    <label htmlFor="activation-code">{t.activationLabel}</label>
+                    <div className="code-box" data-state={status}>
+                      <input
+                        id="activation-code"
+                        ref={inputRef}
+                        type="password"
+                        value={activationCode}
+                        onChange={(event) => setActivationCode(normalizeCode(event.target.value))}
+                        autoComplete="off"
+                        spellCheck={false}
+                        aria-describedby="code-feedback"
+                        aria-invalid={status === "invalid" || activationCode.length > codeLength}
+                        placeholder={t.activationPlaceholder}
+                      />
+                      {activationCode && (
+                        <button type="button" className="clear-code" aria-label={t.clearCode} title={t.clearCode}
+                          onClick={() => { setActivationCode(""); inputRef.current?.focus(); }}>
+                          <span aria-hidden="true">×</span>
+                        </button>
+                      )}
+                    </div>
+                    <div id="code-feedback" data-state={status} aria-live="polite">
+                      <span>{status === "invalid" ? t.activationInvalid
+                        : status === "long" ? t.activationLong
+                        : status === "ready" ? t.activationReady : t.activationHint}</span>
+                      <span className="count">{activationCode.length} / {codeLength}</span>
+                    </div>
+                  </div>
+                )}
+                <button className="btn btn-primary" type="submit" disabled={!canInstall}>
+                  {phase === "start" ? t.installButton : t.retryButton}
                 </button>
-              </article>
+                {phase === "start" ? <p className="setup-hint">{t.cardBody} {t.adminNote}</p> : null}
+              </form>
             </div>
           ) : null}
 
@@ -464,16 +513,6 @@ export function App() {
             </div>
           ) : null}
 
-          {phase === "error" ? (
-            <div className="stack">
-              <article className="card">
-                <p className="note note-danger">{errorText}</p>
-                <button className="btn btn-primary" type="button" onClick={() => void startInstall()} disabled={launching}>
-                  {t.retryButton}
-                </button>
-              </article>
-            </div>
-          ) : null}
         </section>
       </main>
     </div>

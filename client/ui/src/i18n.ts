@@ -22,6 +22,14 @@ export type UiCopy = {
   installButton: string;
   activationLabel: string;
   activationPlaceholder: string;
+  activationHint: string;
+  activationInvalid: string;
+  activationLong: string;
+  activationReady: string;
+  activationFailed: string;
+  activationRetry: string;
+  activationComplete: string;
+  clearCode: string;
   waitingRights: string;
   installGeneric: string;
   waitingBarAria: string;
@@ -67,13 +75,20 @@ const RU_CUSTOMER: UiCopy = {
   leadStart:
     "На этот компьютер будет установлен удалённый доступ для сотрудника ТАСК. В конце на экране появятся ID и пароль.",
   leadResult: "Отправьте эти данные нам. Другие настройки не нужны.",
-  leadError: "Повторите установку. Этот запуск не закончился.",
-  cardBody:
-    "Tuskdesk, служба и подключение к серверу ТАСК ставятся сами. Адрес, ключ и белый список вводить не нужно.",
-  adminNote: "Windows запросит права администратора.",
+  leadError: "Проверьте сообщение ниже и повторите установку.",
+  cardBody: "Параметры подключения к серверу ТАСК уже заданы.",
+  adminNote: "Если Windows запросит разрешение, подтвердите установку.",
   installButton: "Установить Tuskdesk",
   activationLabel: "Код активации",
-  activationPlaceholder: "128 символов, выдаёт ТАСК",
+  activationPlaceholder: "Вставьте одноразовый код от ТАСК",
+  activationHint: "Нужны 128 символов. Пробелы можно оставить.",
+  activationInvalid: "Допустимы только цифры и латинские буквы A–F.",
+  activationLong: "В коде больше 128 символов. Вставьте только один код.",
+  activationReady: "Формат кода верный",
+  activationFailed: "Не удалось активировать этот компьютер.",
+  activationRetry: "Проверьте подключение к сети и вставьте код ещё раз. Если срок действия кода истёк, запросите новый у ТАСК.",
+  activationComplete: "Активация уже прошла. Повторно вводить код не нужно.",
+  clearCode: "Очистить код",
   waitingRights: "Права администратора",
   installGeneric: "Установка",
   waitingBarAria: "Ожидание подтверждения прав администратора",
@@ -83,7 +98,7 @@ const RU_CUSTOMER: UiCopy = {
   passwordLabel: "Пароль",
   copyButton: "Скопировать",
   copiedNote: "Текст скопирован. Его можно вставить в сообщение.",
-  retryButton: "Повторить",
+  retryButton: "Повторить установку",
   waitingAdmin: "Ждём подтверждения прав администратора.",
   continuing: "Установка продолжается.",
   stageRunning: (label) => `Сейчас выполняется шаг «${label}».`,
@@ -120,13 +135,20 @@ const EN_CUSTOMER: UiCopy = {
   leadStart:
     "This computer will get remote access for a Tusk Support engineer. At the end you will see an ID and password.",
   leadResult: "Send these details to us. No other settings are required.",
-  leadError: "Run the installer again. This run did not finish.",
-  cardBody:
-    "Tuskdesk, the service, and the link to the Tusk Support server are installed for you. You do not enter address, key, or allow list.",
-  adminNote: "Windows will ask for administrator approval.",
+  leadError: "Check the message below and try again.",
+  cardBody: "The connection to the Tusk Support server is already configured.",
+  adminNote: "If Windows asks for permission, approve the installation.",
   installButton: "Install Tuskdesk",
   activationLabel: "Activation code",
-  activationPlaceholder: "128 characters, issued by Tusk Support",
+  activationPlaceholder: "Paste the one-time code from Tusk Support",
+  activationHint: "Enter all 128 characters. Spaces are ignored.",
+  activationInvalid: "Use only digits and the letters A–F.",
+  activationLong: "The code is longer than 128 characters. Paste just one code.",
+  activationReady: "Code format is correct",
+  activationFailed: "This computer could not be activated.",
+  activationRetry: "Check your network connection and paste the code again. If the code has expired, ask Tusk Support for a new one.",
+  activationComplete: "Activation is complete. You don’t need to enter the code again.",
+  clearCode: "Clear code",
   waitingRights: "Administrator rights",
   installGeneric: "Install",
   waitingBarAria: "Waiting for administrator approval",
@@ -163,11 +185,8 @@ const RU_ENGINEER: UiCopy = {
   ],
   titleStart: "Установить Tuskdesk",
   titleResult: "Tuskdesk готов",
-  leadStart:
-    "На этот компьютер ставится клиент инженера: сервер ТАСК уже зашит. Карточки ID/пароля площадки не будет.",
-  leadResult: "Можно подключаться к площадкам. Белый список и постоянный пароль площадки здесь не настраиваются.",
-  cardBody:
-    "Ставятся Tuskdesk и lock на сервер ТАСК. Белый список и карточка ID/пароля для площадки не используются.",
+  leadStart: "Этот пакет предназначен для инженера. После установки вы сможете подключаться к компьютерам на площадках.",
+  leadResult: "Откройте Tuskdesk и введите ID компьютера, к которому хотите подключиться.",
   desktopNote: "",
   resultMissing: "Установка сообщила о завершении, но подтверждение не появилось. Повторите запуск.",
   showCredentials: false,
@@ -187,11 +206,8 @@ const EN_ENGINEER: UiCopy = {
   ],
   titleStart: "Install Tuskdesk",
   titleResult: "Tuskdesk is ready",
-  leadStart:
-    "This pack installs the engineer client with the Tusk Support server locked in. There is no site ID/password card.",
-  leadResult: "You can connect to sites. This pack does not set an allow list or a site permanent password.",
-  cardBody:
-    "Tuskdesk and the locked Tusk Support server are installed. No site allow list and no ID/password card.",
+  leadStart: "This package is for engineers. After installation you can connect to computers at customer sites.",
+  leadResult: "Open Tuskdesk and enter the ID of the computer you want to connect to.",
   desktopNote: "",
   resultMissing: "Install reported completion, but confirmation did not appear. Run it again.",
   showCredentials: false,
