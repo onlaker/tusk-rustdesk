@@ -682,7 +682,7 @@ function Get-ScText([string[]]$ScArgs) {
 
 function Test-ScMarkedForDelete([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
-    return ($Text -match '(?i)FAILED\s+1072' -or $Text -match '(?i)marked for deletion' -or $Text -match '1072')
+    return ($Text -match '(?i)FAILED\s+1072' -or $Text -match '(?i)marked for deletion')
 }
 
 function Test-ScServiceMissing([string]$Text) {
@@ -696,7 +696,19 @@ function Test-TuskdeskRealServicePath([string]$BinaryPath) {
     return ($BinaryPath -match '(?i)--service(\s|$)')
 }
 
+function Get-TuskdeskServiceCim {
+    try {
+        return Get-CimInstance -ClassName Win32_Service -Filter ("Name = '{0}'" -f $ServiceName) -ErrorAction SilentlyContinue
+    } catch {
+        return $null
+    }
+}
+
 function Get-TuskdeskServiceBinaryPath {
+    $cim = Get-TuskdeskServiceCim
+    if ($cim -and -not [string]::IsNullOrWhiteSpace([string]$cim.PathName)) {
+        return ([string]$cim.PathName).Trim()
+    }
     $qc = Get-ScText @('qc', $ServiceName)
     if (Test-ScMarkedForDelete $qc -or (Test-ScServiceMissing $qc)) { return '' }
     if ($qc -match '(?im)^\s*BINARY_PATH_NAME\s*:\s*(.+)$') {
@@ -732,8 +744,28 @@ function Test-TuskdeskRealServiceRunning {
     if (Test-TuskdeskServiceMarkedForDelete) { return $false }
     $path = Get-TuskdeskServiceBinaryPath
     if (-not (Test-TuskdeskRealServicePath $path)) { return $false }
+    $cim = Get-TuskdeskServiceCim
+    if ($cim -and [string]$cim.State -eq 'Running') { return $true }
     $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     return ($svc -and $svc.Status -eq 'Running')
+}
+
+function Wait-TuskdeskRealServiceRunning([int]$Seconds) {
+    $waitUntil = (Get-Date).AddSeconds($Seconds)
+    do {
+        if (Test-TuskdeskRealServiceRunning) {
+            Write-Log 'service-running'
+            return $true
+        }
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        $path = Get-TuskdeskServiceBinaryPath
+        if ($svc -and (Test-TuskdeskRealServicePath $path) -and $svc.Status -ne 'Running') {
+            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 1
+        Pump-Ui
+    } while ((Get-Date) -lt $waitUntil)
+    return (Test-TuskdeskRealServiceRunning)
 }
 
 function Invoke-TuskdeskInstallService {
@@ -746,7 +778,6 @@ function Ensure-Service {
     $deadline = (Get-Date).AddSeconds(180)
     $attempt = 0
     do {
-        $attempt++
         if (-not (Wait-TuskdeskServiceDeleteFinished)) { break }
         if (Test-TuskdeskRealServiceRunning) {
             Write-Log 'service-running'
@@ -754,27 +785,20 @@ function Ensure-Service {
         }
         $path = Get-TuskdeskServiceBinaryPath
         $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if ($svc -and (Test-TuskdeskRealServicePath $path) -and $svc.Status -ne 'Running') {
-            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        # --install-service taskkills Tuskdesk.exe and opens a new window. Do not
+        # repeat it while the real --service binary is already registered.
+        if ($svc -and (Test-TuskdeskRealServicePath $path)) {
+            if ($svc.Status -ne 'Running') {
+                Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            }
+            if (Wait-TuskdeskRealServiceRunning 60) { return }
         } else {
+            $attempt++
             Write-Log ('service-install-attempt ' + $attempt)
             Invoke-TuskdeskInstallService
             [void](Wait-TuskdeskServiceDeleteFinished)
+            if (Wait-TuskdeskRealServiceRunning 60) { return }
         }
-        $waitUntil = (Get-Date).AddSeconds(20)
-        do {
-            if (Test-TuskdeskRealServiceRunning) {
-                Write-Log 'service-running'
-                return
-            }
-            $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-            $path = Get-TuskdeskServiceBinaryPath
-            if ($svc -and (Test-TuskdeskRealServicePath $path) -and $svc.Status -ne 'Running') {
-                Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
-            }
-            Start-Sleep -Seconds 1
-            Pump-Ui
-        } while ((Get-Date) -lt $waitUntil)
     } while ((Get-Date) -lt $deadline)
     throw ($script:S.ServiceStartFailed -f $ProductName)
 }
@@ -1666,6 +1690,7 @@ function Invoke-SelfTest {
     Assert-equal 'engid-skip-empty-parts' (Normalize-EngineerIdList 'abcdef,,ghijkl') 'abcdef,ghijkl'
     Assert-equal 'svc-1072' (Test-ScMarkedForDelete "[SC] OpenService FAILED 1072:`r`nThe specified service has been marked for deletion.") $true
     Assert-equal 'svc-1072-clear' (Test-ScMarkedForDelete "[SC] OpenService FAILED 1060:`r`nThe specified service does not exist as an installed service.") $false
+    Assert-equal 'svc-1072-not-substring' (Test-ScMarkedForDelete "CHECKPOINT : 1072") $false
     Assert-equal 'svc-missing' (Test-ScServiceMissing "[SC] OpenService FAILED 1060:`r`nThe specified service does not exist as an installed service.") $true
     Assert-equal 'svc-real-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --service') $true
     Assert-equal 'svc-import-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --import-config "C:\Users\x\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml"') $false
