@@ -1,8 +1,8 @@
-# Tuskdesk future icon (not installed)
+# Tuskdesk monitor icon source
 
 Letter **T** plus a minimalist monitor in the lower-left. The monitor overlaps the T by about one quarter. Product name is **Tuskdesk**; company brand **TuskRobots** stays separate.
 
-This pack is for a later release. `Apply-Overlay.ps1` still copies `client/overlay/brand/`. Tauri installer icons under `client/ui/src-tauri/` are unchanged.
+Tuskdesk 0.3.1 copies this pack into live `client/overlay/brand/` and the Tauri installer icons under `client/ui/src-tauri/`.
 
 | File | Use |
 | --- | --- |
