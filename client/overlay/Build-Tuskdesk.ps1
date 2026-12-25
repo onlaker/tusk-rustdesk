@@ -636,13 +636,16 @@ function Ensure-WindowsGitOnPath {
     if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
         $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd')
     }
-    $candidates += @(
-        'C:\Program Files\Git\cmd',
-        'C:\Program Files (x86)\Git\cmd'
-    )
+    if ($env:SystemDrive -and (Test-Path -LiteralPath $env:SystemDrive)) {
+        $candidates += @(
+            'C:\Program Files\Git\cmd',
+            'C:\Program Files (x86)\Git\cmd'
+        )
+    }
     $gitCmd = $null
     foreach ($dir in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $dir 'git.exe')) {
+        $gitExe = Join-Path $dir 'git.exe'
+        if ((Test-Path -LiteralPath $dir) -and (Test-Path -LiteralPath $gitExe)) {
             $gitCmd = $dir
             break
         }
@@ -851,7 +854,7 @@ Ensure-AsciiPubCache -WorkRoot $WorkRoot
 # Portable CMake (>= 4.2) for Flutter Windows / VS 2026 when the VS "C++ CMake
 # tools" component is missing (installer needs UAC). Prefer VS 18 generator.
 $portableCmake = 'C:\tuskdesk-build\cmake\bin\cmake.exe'
-if (Test-Path -LiteralPath $portableCmake) {
+if ($env:SystemDrive -and (Test-Path -LiteralPath $env:SystemDrive) -and (Test-Path -LiteralPath $portableCmake)) {
     $cmakeBin = Split-Path -Parent $portableCmake
     if ($env:Path -notlike ("*{0}*" -f $cmakeBin)) {
         $env:Path = $cmakeBin + ';' + $env:Path
