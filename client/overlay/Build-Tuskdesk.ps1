@@ -959,7 +959,13 @@ if (-not $SkipClone) {
     Write-Host ("SkipClone: reusing existing tree {0}" -f $repo)
 }
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
+$psExe = 'powershell.exe'
+if (-not (Get-Command $psExe -ErrorAction SilentlyContinue)) {
+    $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    if (-not $pwshCmd) { throw 'Neither powershell.exe nor pwsh is available to apply the overlay.' }
+    $psExe = [string]$pwshCmd.Source
+}
+& $psExe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
 if ($LASTEXITCODE -ne 0) { throw "Apply-Overlay failed: $LASTEXITCODE" }
 
 # Upstream build.py copies target/release/deps/dylib_virtual_display.dll, but cargo
