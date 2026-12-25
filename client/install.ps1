@@ -7,7 +7,7 @@ $ServerIp = '__SERVER_IP__'
 $PublicKey = '__PUBLIC_KEY__'
 $EngineerId = '__ENGINEER_ID__'
 $ProductName = 'Tuskdesk'
-$ProductVersion = [version]'0.3.0'
+$ProductVersion = [version]'0.3.1'
 $UpstreamVersion = [version]'1.5.4'
 $ServiceName = 'Tuskdesk'
 $DataDir = 'C:\ProgramData\Tuskdesk'
@@ -513,9 +513,50 @@ function Set-AdminOnlyAcl([string]$LiteralPath) {
     Set-Acl -LiteralPath $LiteralPath -AclObject $acl
 }
 
+function Get-InstallKeyIcaclsGrantArgs {
+    # Users may read the install key so an unelevated GUI can complete the
+    # handshake. Users must not get write/modify/full. LocalService stays readable
+    # for the service. Inheritance stays off so password.txt is not opened up.
+    return @(
+        '/inheritance:r',
+        '/grant:r', '*S-1-5-18:(F)',
+        '/grant:r', '*S-1-5-32-544:(F)',
+        '/grant:r', '*S-1-5-19:(R)',
+        '/grant:r', '*S-1-5-32-545:(R)'
+    )
+}
+
+function Set-DataDirAcl([string]$LiteralPath) {
+    # Directory: SYSTEM/Administrators full; Users and LocalService traverse/list.
+    # Inheritance stays off. password.txt keeps a separate admin-only ACL.
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $inherit = [System.Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $none = [System.Security.AccessControl.InheritanceFlags]::None
+    $propagation = [System.Security.AccessControl.PropagationFlags]::None
+    foreach ($sid in @('S-1-5-32-544', 'S-1-5-18')) {
+        $account = New-Object System.Security.Principal.SecurityIdentifier $sid
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            $account, 'FullControl', $inherit, $propagation, 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    foreach ($sid in @('S-1-5-32-545', 'S-1-5-19')) {
+        $account = New-Object System.Security.Principal.SecurityIdentifier $sid
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            $account, 'ReadAndExecute', $none, $propagation, 'Allow')
+        $acl.AddAccessRule($rule)
+    }
+    Set-Acl -LiteralPath $LiteralPath -AclObject $acl
+}
+
+function Protect-UserReadableFileAcl([string]$LiteralPath) {
+    if (-not (Test-Path -LiteralPath $LiteralPath)) { return }
+    & icacls.exe $LiteralPath /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-32-545:(R)' | Out-Null
+}
+
 function Initialize-DataDir {
     New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-    try { Set-AdminOnlyAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
+    try { Set-DataDirAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
     $script:LogPath = Join-Path $DataDir 'install.log'
 }
 
@@ -557,13 +598,41 @@ function Wait-External([System.Diagnostics.Process]$Process, [string]$StatusText
     }
 }
 
+function ConvertTo-NativeArgumentString([string[]]$ArgList) {
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($ArgList)) {
+        $v = [string]$a
+        # PowerShell drops '' when calling a native EXE, so `--option id-whitelist ''`
+        # becomes a query. Pass an explicit empty argv entry instead.
+        if ($v -eq '') {
+            [void]$parts.Add('""')
+        } elseif ($v -match '[\s"]') {
+            [void]$parts.Add(('"{0}"' -f ($v -replace '"', '\"')))
+        } else {
+            [void]$parts.Add($v)
+        }
+    }
+    return ($parts -join ' ')
+}
+
 function Invoke-Rd([string[]]$ArgList) {
     if (-not $script:ProductExe -or -not (Test-Path -LiteralPath $script:ProductExe)) {
         throw $script:S.ProductNotFound
     }
     $shown = @($ArgList)
     if ($shown.Count -ge 2 -and $shown[0] -eq '--password') { $shown[1] = '***' }
-    $out = (& $script:ProductExe @ArgList 2>&1 | Out-String).Trim()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $script:ProductExe
+    $psi.Arguments = ConvertTo-NativeArgumentString $ArgList
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    $out = (($stdout + $stderr) | Out-String).Trim()
     $flat = ($out -replace '\s+', ' ')
     if ($flat.Length -gt 300) { $flat = $flat.Substring(0, 300) }
     Write-Log ('rd ' + ($shown -join ' ') + ' => ' + $flat)
@@ -647,20 +716,130 @@ function Get-RustDeskId {
     return ''
 }
 
-function Ensure-Service {
-    Set-Status ($script:S.ServiceStarting -f $ProductName)
+function Get-ScText([string[]]$ScArgs) {
+    $out = & sc.exe @ScArgs 2>&1 | Out-String
+    return [string]$out
+}
+
+function Test-ScMarkedForDelete([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    return ($Text -match '(?i)FAILED\s+1072' -or $Text -match '(?i)marked for deletion')
+}
+
+function Test-ScServiceMissing([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $true }
+    return ($Text -match '(?i)FAILED\s+1060' -or $Text -match '(?i)does not exist')
+}
+
+function Test-TuskdeskRealServicePath([string]$BinaryPath) {
+    if ([string]::IsNullOrWhiteSpace($BinaryPath)) { return $false }
+    if ($BinaryPath -match '(?i)--import-config') { return $false }
+    return ($BinaryPath -match '(?i)--service(\s|$)')
+}
+
+function Get-TuskdeskServiceCim {
+    try {
+        return Get-CimInstance -ClassName Win32_Service -Filter ("Name = '{0}'" -f $ServiceName) -ErrorAction SilentlyContinue
+    } catch {
+        return $null
+    }
+}
+
+function Get-TuskdeskServiceBinaryPath {
+    $cim = Get-TuskdeskServiceCim
+    if ($cim -and -not [string]::IsNullOrWhiteSpace([string]$cim.PathName)) {
+        return ([string]$cim.PathName).Trim()
+    }
+    $qc = Get-ScText @('qc', $ServiceName)
+    if (Test-ScMarkedForDelete $qc -or (Test-ScServiceMissing $qc)) { return '' }
+    if ($qc -match '(?im)^\s*BINARY_PATH_NAME\s*:\s*(.+)$') {
+        return $Matches[1].Trim()
+    }
+    return ''
+}
+
+function Test-TuskdeskServiceMarkedForDelete {
+    $query = Get-ScText @('query', $ServiceName)
+    if (Test-ScMarkedForDelete $query) { return $true }
+    $qc = Get-ScText @('qc', $ServiceName)
+    return (Test-ScMarkedForDelete $qc)
+}
+
+function Wait-TuskdeskServiceDeleteFinished {
+    $deadline = (Get-Date).AddSeconds(90)
+    $logged = $false
+    do {
+        if (-not (Test-TuskdeskServiceMarkedForDelete)) { return $true }
+        if (-not $logged) {
+            Write-Log 'service-delete-pending-1072'
+            $logged = $true
+        }
+        Start-Sleep -Seconds 1
+        Pump-Ui
+    } while ((Get-Date) -lt $deadline)
+    Write-Log 'service-delete-pending-timeout'
+    return $false
+}
+
+function Test-TuskdeskRealServiceRunning {
+    if (Test-TuskdeskServiceMarkedForDelete) { return $false }
+    $path = Get-TuskdeskServiceBinaryPath
+    if (-not (Test-TuskdeskRealServicePath $path)) { return $false }
+    $cim = Get-TuskdeskServiceCim
+    if ($cim -and [string]$cim.State -eq 'Running') { return $true }
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    return ($svc -and $svc.Status -eq 'Running')
+}
+
+function Wait-TuskdeskRealServiceRunning([int]$Seconds) {
+    $waitUntil = (Get-Date).AddSeconds($Seconds)
+    do {
+        if (Test-TuskdeskRealServiceRunning) {
+            Write-Log 'service-running'
+            return $true
+        }
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        $path = Get-TuskdeskServiceBinaryPath
+        if ($svc -and (Test-TuskdeskRealServicePath $path) -and $svc.Status -ne 'Running') {
+            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Seconds 1
+        Pump-Ui
+    } while ((Get-Date) -lt $waitUntil)
+    return (Test-TuskdeskRealServiceRunning)
+}
+
+function Invoke-TuskdeskInstallService {
     $proc = Start-Process -FilePath $script:ProductExe -ArgumentList '--install-service' -PassThru -WindowStyle Hidden
     Wait-External $proc ($script:S.ServiceStarting -f $ProductName)
-    $deadline = (Get-Date).AddSeconds(60)
+}
+
+function Ensure-Service {
+    Set-Status ($script:S.ServiceStarting -f $ProductName)
+    $deadline = (Get-Date).AddSeconds(180)
+    $attempt = 0
     do {
-        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if ($svc -and $svc.Status -eq 'Running') {
+        if (-not (Wait-TuskdeskServiceDeleteFinished)) { break }
+        if (Test-TuskdeskRealServiceRunning) {
             Write-Log 'service-running'
             return
         }
-        if ($svc) { Start-Service -Name $ServiceName -ErrorAction SilentlyContinue }
-        Start-Sleep -Seconds 1
-        Pump-Ui
+        $path = Get-TuskdeskServiceBinaryPath
+        $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        # --install-service taskkills Tuskdesk.exe and opens a new window. Do not
+        # repeat it while the real --service binary is already registered.
+        if ($svc -and (Test-TuskdeskRealServicePath $path)) {
+            if ($svc.Status -ne 'Running') {
+                Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+            }
+            if (Wait-TuskdeskRealServiceRunning 60) { return }
+        } else {
+            $attempt++
+            Write-Log ('service-install-attempt ' + $attempt)
+            Invoke-TuskdeskInstallService
+            [void](Wait-TuskdeskServiceDeleteFinished)
+            if (Wait-TuskdeskRealServiceRunning 60) { return }
+        }
     } while ((Get-Date) -lt $deadline)
     throw ($script:S.ServiceStartFailed -f $ProductName)
 }
@@ -943,9 +1122,15 @@ function Install-BundledTuskdesk([string]$Setup, [string]$IdBefore) {
 function Wait-ServiceRunning {
     $deadline = (Get-Date).AddSeconds(40)
     do {
+        if (Test-TuskdeskRealServiceRunning) { return }
+        if (Test-TuskdeskServiceMarkedForDelete) {
+            [void](Wait-TuskdeskServiceDeleteFinished)
+        }
         $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-        if ($svc -and $svc.Status -eq 'Running') { return }
-        if ($svc) { Start-Service -Name $ServiceName -ErrorAction SilentlyContinue }
+        $path = Get-TuskdeskServiceBinaryPath
+        if ($svc -and (Test-TuskdeskRealServicePath $path) -and $svc.Status -ne 'Running') {
+            Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
+        }
         Start-Sleep -Seconds 1
         Pump-Ui
     } while ((Get-Date) -lt $deadline)
@@ -1118,19 +1303,39 @@ function Read-ActivationCode {
 }
 
 function Protect-InstallKeyAcl {
-    # SYSTEM + Administrators full; LocalService read. No Users group.
-    # Re-applied on upgrade so older builds that granted Users:(R) are tightened.
+    # SYSTEM + Administrators full; LocalService and Users read. No Users write.
+    # Re-applied on upgrade so an unelevated daily launch can read the key.
+    try { Set-DataDirAcl $DataDir } catch { Write-Log ('acl-dir ' + $_.Exception.Message) }
+    $passwordPath = Join-Path $DataDir 'password.txt'
+    if (Test-Path -LiteralPath $passwordPath) {
+        try { Set-AdminOnlyAcl $passwordPath } catch { Write-Log ('acl-file ' + $_.Exception.Message) }
+    }
+    $activationPath = Join-Path $DataDir 'activation.json'
+    Protect-UserReadableFileAcl $activationPath
     $path = Join-Path $DataDir 'install.sk'
     if (-not (Test-Path -LiteralPath $path)) { return }
-    & icacls.exe $path /inheritance:r /grant:r '*S-1-5-18:(F)' /grant:r '*S-1-5-32-544:(F)' /grant:r '*S-1-5-19:(R)' | Out-Null
-    & icacls.exe $path /remove:g '*S-1-5-32-545' 2>$null | Out-Null
+    $grantArgs = @(Get-InstallKeyIcaclsGrantArgs)
+    & icacls.exe $path @grantArgs | Out-Null
     Write-Log 'install-key-acl'
+}
+
+function Invoke-TuskdeskActivateWait([string]$ExePath, [string]$Code, [string]$Role) {
+    # Tuskdesk.exe is a GUI-subsystem binary. Windows PowerShell 5.1 does not wait
+    # for `& $exe ...`, so LASTEXITCODE is empty and activation.json is checked
+    # before HTTPS activation finishes. Start-Process -Wait returns the real exit.
+    $proc = Start-Process -FilePath $ExePath -ArgumentList @(
+        '--tuskdesk-activate', $Code, '--role', $Role
+    ) -Wait -PassThru -WindowStyle Hidden
+    if ($null -eq $proc) { return 1 }
+    if ($null -eq $proc.ExitCode) { return 1 }
+    return [int]$proc.ExitCode
 }
 
 function Invoke-TuskdeskActivation {
     $marker = Join-Path $DataDir 'activation.json'
     $code = Read-ActivationCode
-    if ((Test-Path -LiteralPath $marker) -and -not $code) {
+    # Already admitted: a reinstall must finish without a new one-time code.
+    if (Test-Path -LiteralPath $marker) {
         Write-Log 'activation-already'
         Protect-InstallKeyAcl
         return
@@ -1144,9 +1349,9 @@ function Invoke-TuskdeskActivation {
     }
     if (-not $exe) { throw $script:S.ProductNotFound }
     $role = if ($script:IsEngineer) { 'engineer' } else { 'customer' }
-    & $exe --tuskdesk-activate $code --role $role
+    $exitCode = Invoke-TuskdeskActivateWait $exe $code $role
     $code = $null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
+    if ($exitCode -ne 0 -or -not (Test-Path -LiteralPath $marker)) {
         throw $script:S.ActivationFailed
     }
     Protect-InstallKeyAcl
@@ -1504,18 +1709,18 @@ function Invoke-SelfTest {
         }
     }
     $script:SelfTestFailed = $false
-    Assert-equal 'parse-build' (Convert-ProductVersion '0.3.0+1') ([version]'0.3.0')
+    Assert-equal 'parse-build' (Convert-ProductVersion '0.3.1+1') ([version]'0.3.1')
     Assert-equal 'parse-plain' (Convert-ProductVersion '0.1.0') ([version]'0.1.0')
     Assert-equal 'parse-upstream' (Convert-ProductVersion '1.5.4+72') ([version]'1.5.4')
     Assert-equal 'parse-garbage' (Convert-ProductVersion 'nope') $null
     Assert-equal 'ver-unreadable' (Get-TuskdeskVersionDecision $null) 'unreadable'
     Assert-equal 'ver-older' (Get-TuskdeskVersionDecision ([version]'0.1.0')) 'upgrade'
-    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.3.0')) 'same'
+    Assert-equal 'ver-same' (Get-TuskdeskVersionDecision ([version]'0.3.1')) 'same'
     Assert-equal 'ver-newer' (Get-TuskdeskVersionDecision ([version]'0.4.0')) 'newer'
     Assert-equal 'product-const' $ProductName 'Tuskdesk'
-    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') $null) ([version]'0.3.0')
-    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.0') ([version]'0.3.0')) ([version]'0.3.0')
-    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.3.0')) ([version]'0.3.0')
+    Assert-equal 'ver-select-branded' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.1') $null) ([version]'0.3.1')
+    Assert-equal 'ver-select-branded-reg' (Select-TuskdeskProductVersion 'Tuskdesk' ([version]'0.3.1') ([version]'0.3.1')) ([version]'0.3.1')
+    Assert-equal 'ver-select-misbrand' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') ([version]'0.3.1')) ([version]'0.3.1')
     Assert-equal 'ver-select-misbrand-noreg' (Select-TuskdeskProductVersion 'RustDesk' ([version]'1.5.4') $null) $null
     Assert-equal 'lang-default' (Resolve-UiLanguage '__LANGUAGE__') 'ru'
     Assert-equal 'lang-en' (Resolve-UiLanguage 'en') 'en'
@@ -1523,12 +1728,33 @@ function Invoke-SelfTest {
     Assert-equal 'role-default' (Resolve-ClientRole '__CLIENT_ROLE__') 'customer'
     Assert-equal 'role-customer' (Resolve-ClientRole 'customer') 'customer'
     Assert-equal 'role-engineer' (Resolve-ClientRole 'engineer') 'engineer'
+    Assert-equal 'native-args-empty' (ConvertTo-NativeArgumentString @('--option', 'id-whitelist', '')) '--option id-whitelist ""'
+    Assert-equal 'native-args-plain' (ConvertTo-NativeArgumentString @('--option', 'id-whitelist')) '--option id-whitelist'
     Assert-equal 'engid-single' (Normalize-EngineerIdList 'CIENG01') 'CIENG01'
     Assert-equal 'engid-multi' (Normalize-EngineerIdList '1394685217, 378658388') '1394685217,378658388'
     Assert-equal 'engid-trim-spaces' (Normalize-EngineerIdList '  abcdef , ghijkl  ') 'abcdef,ghijkl'
     Assert-equal 'engid-dedupe' (Normalize-EngineerIdList 'abcdef,abcdef,ghijkl') 'abcdef,ghijkl'
     Assert-equal 'engid-empty' (Normalize-EngineerIdList '') ''
     Assert-equal 'engid-skip-empty-parts' (Normalize-EngineerIdList 'abcdef,,ghijkl') 'abcdef,ghijkl'
+    Assert-equal 'svc-1072' (Test-ScMarkedForDelete "[SC] OpenService FAILED 1072:`r`nThe specified service has been marked for deletion.") $true
+    Assert-equal 'svc-1072-clear' (Test-ScMarkedForDelete "[SC] OpenService FAILED 1060:`r`nThe specified service does not exist as an installed service.") $false
+    Assert-equal 'svc-1072-not-substring' (Test-ScMarkedForDelete "CHECKPOINT : 1072") $false
+    Assert-equal 'svc-missing' (Test-ScServiceMissing "[SC] OpenService FAILED 1060:`r`nThe specified service does not exist as an installed service.") $true
+    Assert-equal 'svc-real-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --service') $true
+    Assert-equal 'svc-import-path' (Test-TuskdeskRealServicePath '"C:\Program Files\Tuskdesk\Tuskdesk.exe" --import-config "C:\Users\x\AppData\Roaming\Tuskdesk\config\Tuskdesk.toml"') $false
+    Assert-equal 'svc-empty-path' (Test-TuskdeskRealServicePath '') $false
+    $keyGrants = @(Get-InstallKeyIcaclsGrantArgs)
+    $keyGrantText = [string]::Join(' ', $keyGrants)
+    Assert-equal 'install-key-acl-users-read' ($keyGrantText.Contains('*S-1-5-32-545:(R)')) $true
+    Assert-equal 'install-key-acl-localservice-read' ($keyGrantText.Contains('*S-1-5-19:(R)')) $true
+    Assert-equal 'install-key-acl-system-full' ($keyGrantText.Contains('*S-1-5-18:(F)')) $true
+    Assert-equal 'install-key-acl-admins-full' ($keyGrantText.Contains('*S-1-5-32-544:(F)')) $true
+    Assert-equal 'install-key-acl-no-users-full' ($keyGrantText.Contains('*S-1-5-32-545:(F)')) $false
+    Assert-equal 'install-key-acl-no-users-modify' ($keyGrantText.Contains('*S-1-5-32-545:(M)')) $false
+    Assert-equal 'install-key-acl-no-users-write' ($keyGrantText.Contains('*S-1-5-32-545:(W)')) $false
+    Assert-equal 'install-key-acl-no-everyone' ($keyGrantText.Contains('S-1-1-0')) $false
+    $protectFn = [string]${function:Protect-InstallKeyAcl}
+    Assert-equal 'install-key-acl-no-users-remove' ($protectFn.Contains('/remove:g')) $false
     try {
         Normalize-EngineerIdList 'bad*' | Out-Null
         Write-Host 'FAIL engid-reject-star'
@@ -1575,6 +1801,32 @@ function Invoke-SelfTest {
     }
     $tmpRoot = $env:TEMP
     if (-not $tmpRoot) { $tmpRoot = [System.IO.Path]::GetTempPath() }
+    if ($env:OS -eq 'Windows_NT') {
+        $aclTmp = Join-Path $tmpRoot ('tusk-sk-' + [guid]::NewGuid().ToString('n') + '.bin')
+        try {
+            [System.IO.File]::WriteAllBytes($aclTmp, [byte[]](1, 2, 3, 4))
+            $grantArgs = @(Get-InstallKeyIcaclsGrantArgs)
+            & icacls.exe $aclTmp @grantArgs | Out-Null
+            $acl = Get-Acl -LiteralPath $aclTmp
+            $usersSid = New-Object System.Security.Principal.SecurityIdentifier 'S-1-5-32-545'
+            $userRules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+                Where-Object { $_.IdentityReference -eq $usersSid })
+            $usersRead = $false
+            $usersWrite = $false
+            foreach ($rule in $userRules) {
+                if ($rule.AccessControlType -ne 'Allow') { continue }
+                $rightsText = [string]$rule.FileSystemRights
+                if ($rightsText -match 'Read') { $usersRead = $true }
+                if ($rightsText -match 'Write|Modify|FullControl|Delete|ChangePermissions|TakeOwnership') {
+                    $usersWrite = $true
+                }
+            }
+            Assert-equal 'install-key-acl-win-users-read' $usersRead $true
+            Assert-equal 'install-key-acl-win-users-write' $usersWrite $false
+        } finally {
+            Remove-Item -LiteralPath $aclTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
     $toml = Join-Path $tmpRoot ('tusk-pw-' + [guid]::NewGuid().ToString('n') + '.toml')
     try {
         [System.IO.File]::WriteAllText($toml, "password = 'old'`r`nsalt = 'abc'`r`n")

@@ -1,5 +1,5 @@
 ﻿# Build the AGPL source archive that ships next to the site EXE.
-# Archive = pinned upstream sources + Tuskdesk overlay changes + build scripts.
+# Archive = pinned upstream sources + Tuskdesk overlay changes + installer build inputs.
 #Requires -Version 5.1
 param(
     [string]$OutDir = '',
@@ -15,6 +15,31 @@ $RepoRoot = Split-Path -Parent $ClientRoot
 $OverlayRoot = Join-Path $ClientRoot 'overlay'
 $PinFile = Join-Path $OverlayRoot 'upstream.pin'
 $BuildOverlay = Join-Path $OverlayRoot 'Build-Tuskdesk.ps1'
+$UiRoot = Join-Path $ClientRoot 'ui'
+$ManifestFile = Join-Path $ClientRoot 'installer-require-admin.manifest'
+
+function Get-PowerShellExe {
+    $win = Get-Command powershell.exe -ErrorAction SilentlyContinue
+    if ($win) { return [string]$win.Source }
+    $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($pwsh) { return [string]$pwsh.Source }
+    throw 'Neither powershell.exe nor pwsh is available to apply the overlay.'
+}
+
+function Copy-SourceTree([string]$Source, [string]$Destination, [string[]]$ExcludeDirNames) {
+    if (-not (Test-Path -LiteralPath $Source)) { throw "Missing $Source" }
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $exclude = @{}
+    foreach ($name in $ExcludeDirNames) { $exclude[$name.ToLowerInvariant()] = $true }
+    Get-ChildItem -LiteralPath $Source -Force | ForEach-Object {
+        if ($_.PSIsContainer) {
+            if ($exclude.ContainsKey($_.Name.ToLowerInvariant())) { return }
+            Copy-SourceTree $_.FullName (Join-Path $Destination $_.Name) $ExcludeDirNames
+        } else {
+            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $Destination $_.Name) -Force
+        }
+    }
+}
 
 function Get-PinMap([string]$Path) {
     $map = @{}
@@ -50,7 +75,9 @@ if (-not $OutDir) { $OutDir = Join-Path $ClientRoot 'dist' }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
 $drive = $env:SystemDrive
-if ([string]::IsNullOrWhiteSpace($drive)) { $drive = 'C:' }
+if ([string]::IsNullOrWhiteSpace($drive) -or -not (Test-Path -LiteralPath $drive)) {
+    $drive = [System.IO.Path]::GetTempPath()
+}
 $defaultBuildRoot = Join-Path $drive ('tuskdesk-build\rustdesk-' + $pin.upstream_tag)
 $defaultRepo = Join-Path $defaultBuildRoot 'rustdesk'
 
@@ -98,9 +125,10 @@ if ($ownedUpstreamRoot -and (Test-Path -LiteralPath $WorkRoot)) {
 }
 
 # 1) Pinned upstream tree with overlay applied (full sources for this binary).
+$psExe = Get-PowerShellExe
 $buildArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $BuildOverlay, '-WorkRoot', $upstreamRoot, '-SkipBuild')
 if ($skipClone) { $buildArgs += '-SkipClone' }
-& powershell.exe @buildArgs
+& $psExe @buildArgs
 if ($LASTEXITCODE -ne 0) {
     Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
     throw @"
@@ -121,22 +149,60 @@ if (-not (Test-Path -LiteralPath $upstreamRepo)) {
 }
 $destUpstream = Join-Path $stage 'rustdesk-upstream'
 New-Item -ItemType Directory -Force -Path $destUpstream | Out-Null
-# Copy without .git to keep the archive focused on sources.
-& robocopy $upstreamRepo $destUpstream /E /XD .git target flutter\build /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
-$rc = $LASTEXITCODE
-if ($rc -ge 8) {
-    Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
-    throw "robocopy upstream failed: $rc"
+# Copy without .git / build outputs to keep the archive focused on sources.
+$robocopy = Get-Command robocopy.exe -ErrorAction SilentlyContinue
+if (-not $robocopy) { $robocopy = Get-Command robocopy -ErrorAction SilentlyContinue }
+if ($robocopy) {
+    & $robocopy.Source $upstreamRepo $destUpstream /E /XD .git target flutter\build /NFL /NDL /NJH /NJS /nc /ns /np | Out-Null
+    $rc = $LASTEXITCODE
+    if ($rc -ge 8) {
+        Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+        throw "robocopy upstream failed: $rc"
+    }
+} else {
+    Copy-SourceTree $upstreamRepo $destUpstream @('.git', 'target')
+    $flutterBuild = Join-Path $destUpstream 'flutter\build'
+    if (-not (Test-Path -LiteralPath $flutterBuild)) {
+        $flutterBuild = Join-Path $destUpstream 'flutter/build'
+    }
+    if (Test-Path -LiteralPath $flutterBuild) {
+        Remove-Item -LiteralPath $flutterBuild -Recurse -Force
+    }
 }
 
 # 2) Overlay inputs + packaging scripts from this repo (the Tuskdesk changes).
+# Layout matches client\ so New-TuskSupportClient.ps1 can rebuild both installers.
 $destOverlay = Join-Path $stage 'tuskdesk-overlay'
 New-Item -ItemType Directory -Force -Path $destOverlay | Out-Null
 Copy-Item -LiteralPath $OverlayRoot -Destination (Join-Path $destOverlay 'overlay') -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $ClientRoot 'install.ps1') -Destination (Join-Path $destOverlay 'install.ps1') -Force
 Copy-Item -LiteralPath (Join-Path $ClientRoot 'New-TuskSupportClient.ps1') -Destination (Join-Path $destOverlay 'New-TuskSupportClient.ps1') -Force
+Copy-Item -LiteralPath (Join-Path $ClientRoot 'README.md') -Destination (Join-Path $destOverlay 'README.md') -Force
+if (-not (Test-Path -LiteralPath $ManifestFile)) {
+    Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    throw "Missing $ManifestFile"
+}
+Copy-Item -LiteralPath $ManifestFile -Destination (Join-Path $destOverlay 'installer-require-admin.manifest') -Force
+$exampleJson = Join-Path $ClientRoot 'tusk-support.client.json.example'
+if (Test-Path -LiteralPath $exampleJson) {
+    Copy-Item -LiteralPath $exampleJson -Destination (Join-Path $destOverlay 'tusk-support.client.json.example') -Force
+}
+# Never copy the gitignored site JSON; it can hold ServerIp / PublicKey / EngineerId.
+$secretJson = Join-Path $destOverlay 'tusk-support.client.json'
+if (Test-Path -LiteralPath $secretJson) {
+    Remove-Item -LiteralPath $secretJson -Force
+}
+if (-not (Test-Path -LiteralPath $UiRoot)) {
+    Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    throw "Missing $UiRoot"
+}
+Copy-SourceTree $UiRoot (Join-Path $destOverlay 'ui') @('node_modules', 'dist', 'target', 'gen', '.vite')
+$destScripts = Join-Path $destOverlay 'scripts'
+New-Item -ItemType Directory -Force -Path $destScripts | Out-Null
+Copy-Item -LiteralPath (Join-Path $ScriptDir 'New-AgplArchive.ps1') -Destination (Join-Path $destScripts 'New-AgplArchive.ps1') -Force
+# Keep the previous archive path so older NOTICE text still finds the pack script.
 Copy-Item -LiteralPath (Join-Path $ScriptDir 'New-AgplArchive.ps1') -Destination (Join-Path $destOverlay 'New-AgplArchive.ps1') -Force
-Copy-Item -LiteralPath (Join-Path $RepoRoot 'README.md') -Destination (Join-Path $destOverlay 'README.md') -Force
+Copy-Item -LiteralPath (Join-Path $RepoRoot 'README.md') -Destination (Join-Path $destOverlay 'REPO-README.md') -Force
 
 $notice = @"
 Tuskdesk $($pin.product_version) - AGPL source bundle
@@ -148,12 +214,17 @@ This archive corresponds to the Tuskdesk Windows client built from:
 - hbb_common commit $($pin.hbb_common_commit)
 - Tuskdesk overlay under tuskdesk-overlay/overlay
 - Installer / packaging scripts under tuskdesk-overlay/
+- Tauri setup-window sources under tuskdesk-overlay/ui
+- Administrator manifest tuskdesk-overlay/installer-require-admin.manifest
 
 RustDesk is licensed under AGPL-3.0. Tuskdesk is a modified client; this
 archive is the Corresponding Source for the binary you received.
 
-Build (Windows):
+Build overlay client (Windows):
   powershell -NoProfile -ExecutionPolicy Bypass -File tuskdesk-overlay\overlay\Build-Tuskdesk.ps1
+
+Build installer window (Windows; Node.js, Rust, MSVC/lld):
+  powershell -NoProfile -ExecutionPolicy Bypass -File tuskdesk-overlay\ui\scripts\Build-TuskSupport.ps1
 
 Package site EXE + this archive:
   powershell -NoProfile -ExecutionPolicy Bypass -File tuskdesk-overlay\New-TuskSupportClient.ps1 ...

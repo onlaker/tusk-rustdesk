@@ -43,7 +43,9 @@ function Test-SafeBuildPath([string]$Path) {
 
 function Get-DefaultBuildRoot([string]$UpstreamTag) {
     $drive = $env:SystemDrive
-    if ([string]::IsNullOrWhiteSpace($drive)) { $drive = 'C:' }
+    if ([string]::IsNullOrWhiteSpace($drive) -or -not (Test-Path -LiteralPath $drive)) {
+        $drive = [System.IO.Path]::GetTempPath()
+    }
     return (Join-Path $drive ('tuskdesk-build\rustdesk-' + $UpstreamTag))
 }
 
@@ -630,14 +632,20 @@ function Ensure-WindowsGitOnPath {
     # Prefer official Git for Windows over Hermes/portable git. Pub's local
     # `git clone` of cached packages needs git-upload-pack on PATH; some
     # alternate Git installs break that (exit 128 / "command not found").
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd'),
-        'C:\Program Files\Git\cmd',
-        'C:\Program Files (x86)\Git\cmd'
-    )
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+        $candidates += (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd')
+    }
+    if ($env:SystemDrive -and (Test-Path -LiteralPath $env:SystemDrive)) {
+        $candidates += @(
+            'C:\Program Files\Git\cmd',
+            'C:\Program Files (x86)\Git\cmd'
+        )
+    }
     $gitCmd = $null
     foreach ($dir in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $dir 'git.exe')) {
+        $gitExe = Join-Path $dir 'git.exe'
+        if ((Test-Path -LiteralPath $dir) -and (Test-Path -LiteralPath $gitExe)) {
             $gitCmd = $dir
             break
         }
@@ -846,7 +854,7 @@ Ensure-AsciiPubCache -WorkRoot $WorkRoot
 # Portable CMake (>= 4.2) for Flutter Windows / VS 2026 when the VS "C++ CMake
 # tools" component is missing (installer needs UAC). Prefer VS 18 generator.
 $portableCmake = 'C:\tuskdesk-build\cmake\bin\cmake.exe'
-if (Test-Path -LiteralPath $portableCmake) {
+if ($env:SystemDrive -and (Test-Path -LiteralPath $env:SystemDrive) -and (Test-Path -LiteralPath $portableCmake)) {
     $cmakeBin = Split-Path -Parent $portableCmake
     if ($env:Path -notlike ("*{0}*" -f $cmakeBin)) {
         $env:Path = $cmakeBin + ';' + $env:Path
@@ -959,7 +967,13 @@ if (-not $SkipClone) {
     Write-Host ("SkipClone: reusing existing tree {0}" -f $repo)
 }
 
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
+$psExe = 'powershell.exe'
+if (-not (Get-Command $psExe -ErrorAction SilentlyContinue)) {
+    $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+    if (-not $pwshCmd) { throw 'Neither powershell.exe nor pwsh is available to apply the overlay.' }
+    $psExe = [string]$pwshCmd.Source
+}
+& $psExe -NoProfile -ExecutionPolicy Bypass -File $Apply -RustDeskRoot $repo
 if ($LASTEXITCODE -ne 0) { throw "Apply-Overlay failed: $LASTEXITCODE" }
 
 # Upstream build.py copies target/release/deps/dylib_virtual_display.dll, but cargo
