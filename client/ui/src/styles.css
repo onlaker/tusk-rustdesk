@@ -233,6 +233,88 @@ h2,
   color: var(--secondary);
 }
 
+.activation {
+  display: grid;
+  gap: 18px;
+}
+
+.activation label {
+  font-weight: 600;
+}
+
+.code-box {
+  margin: 6px 0;
+  display: flex;
+  border: 1px solid #98aabe;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.code-box:focus-within {
+  outline: 2px solid var(--navy);
+  outline-offset: 1px;
+}
+
+.code-box input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  padding: 0 12px;
+  color: var(--ink);
+  outline: none;
+}
+
+.code-box input::placeholder {
+  color: var(--hint);
+}
+
+.clear-code {
+  border: 0;
+  background: white;
+  color: var(--hint);
+  cursor: pointer;
+  width: 44px;
+  font-size: 22px;
+}
+
+.clear-code:hover, .clear-code:focus-visible {
+  background: #edf3fb;
+  outline-offset: -3px;
+  color: var(--navy);
+}
+
+#code-feedback, .activation .setup-hint {
+  font-size: 15px;
+  color: var(--hint);
+}
+
+#code-feedback {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.count {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#code-feedback[data-state="ready"] { color: var(--ok); }
+#code-feedback:is([data-state="invalid"], [data-state="long"]),
+.activation .note-danger { color: var(--danger); }
+.code-box:is([data-state="invalid"], [data-state="long"]) { border-color: var(--danger); }
+
+.activation .btn {
+  margin: 0;
+  justify-self: start;
+}
+
+.activation .setup-hint {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
 .card > .note:first-child {
   margin-top: 0;
 }
@@ -406,7 +488,16 @@ h2,
   }
 }
 
-@media (max-width: 900px) {
+@media (max-height: 620px) and (min-width: 850px) {
+  .topbar { padding: 10px 22px; }
+  .shell { padding: 18px 22px; gap: 20px; grid-template-columns: 215px minmax(0, 1fr); }
+  .steps { width: 215px; }
+  .step { padding-bottom: 14px; }
+  .stack { margin-top: 16px; }
+  .activation { padding: 18px 20px; gap: 14px; }
+}
+
+@media (max-width: 849px) {
   .shell {
     grid-template-columns: 1fr;
     gap: 16px;
